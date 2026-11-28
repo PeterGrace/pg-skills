@@ -9,8 +9,11 @@ You coordinate; subagents implement. Find the highest-priority (then
 oldest) open issue labelled `accepted`, give it to **one** `issue-implementer` subagent in its own
 worktree, drive the PR through Brooke's review **until a re-review on the
 current head comes back clean**, merge it into the default branch, clean up,
-and pick the next issue. **One issue at a time, start to merge.** Never start
-the next implementer while a PR is open (pgrace, 2026-11-18).
+and pick the next issue. **One issue at a time, start to merge**, with one
+overlap: while a PR is in review, the next issue's implementer may start
+**design-only**, meaning it reads, designs and drafts but runs no gates,
+builds or containers, until the current PR merges (step 4a; pgrace,
+2026-11-28, replacing the strict rule of 2026-11-18).
 
 Don't write the feature code yourself. Unlike `github-epic-to-merged-prs`
 there is no epic and no integration branch: each PR targets the default
@@ -68,7 +71,7 @@ waiting script with `run_in_background: true`, never a foreground sleep.
 6. **The blocked label exists:**
    `gh label create burndown-blocked -R O/R --color B60205 --description "Issue burndown could not finish this; needs a human" 2>/dev/null || true`
 
-## The loop (one issue at a time)
+## The loop (one issue at a time, next one designing)
 
 ```dot
 digraph burndown {
@@ -80,6 +83,7 @@ digraph burndown {
   "Agent merges base, pushes" -> "wait-brooke.sh";
   "wait-brooke.sh" -> "Stuck" [label="NO_REVIEW"];
   "wait-brooke.sh" -> "brooke-ok.sh" [label="REVIEWED"];
+  "wait-brooke.sh" -> "Next issue design-only" [label="PR in review", style=dashed];
   "brooke-ok.sh" -> "merge-if-ready.sh" [label="OK"];
   "brooke-ok.sh" -> "Opus takes over" [label="NOT_OK on Sonnet: security ESCALATE, or round 3"];
   "Opus takes over" -> "wait-brooke.sh --request" [label="pushed"];
@@ -90,7 +94,9 @@ digraph burndown {
   "wait-brooke.sh --request" -> "brooke-ok.sh" [label="REVIEWED"];
   "merge-if-ready.sh" -> "Clean up" [label="MERGED"];
   "Stuck" -> "Clean up";
-  "Clean up" -> "next-issue.sh";
+  "Clean up" -> "next-issue.sh" [label="no design-only agent"];
+  "Clean up" -> "Send go" [label="design-only agent waiting"];
+  "Send go" -> "wait-brooke.sh" [label="PR opened"];
 }
 ```
 
@@ -137,6 +143,27 @@ Keep a per-issue record in your own notes: issue, PR, agent id, `round`
      and push, then wait again. No gate re-run for a catch-up merge alone.
    - `NO_REVIEW`: Brooke ignored three `/prrb`s. Read her issue comments on
      the PR for the reason. If there's no fix you can make, go to **Stuck**.
+4a. **Overlap: start the next issue design-only.** Once the PR is open and
+   waiting on Brooke, and no design-only agent is running yet:
+   - Run step 1 (`next-issue.sh` skips the issue in review, which has a
+     branch), step 2 and step 3, with **design-only** added to the brief
+     (below).
+   - The agent reads the issue and code, designs, and may draft code and
+     tests in its worktree. It runs no gates, builds, tests or containers,
+     doesn't push, and sends one design hand-back, then waits.
+   - Tell it which PR is in review and which files it touches, so it designs
+     against that diff (`gh pr diff <P>`).
+   - Answer its design questions when the hand-back comes. A question that is
+     the user's to decide goes to the user.
+   - **Only one PR holds the gates.** Never let the design-only agent build
+     while the PR in review is still being addressed.
+   - After the current PR merges or goes Stuck and is cleaned up (step 9),
+     re-run `next-issue.sh`. It skips the design-only issue, because that
+     issue has a worktree. If it prints nothing, or an issue that doesn't
+     outrank the design-only one, send **go**: "merge `origin/<default>`
+     first, then implement, gate, push and open the PR." If it prints a
+     higher-priority issue (accepted meanwhile), take that one next and keep
+     the design-only agent waiting until its turn.
 5. **Brooke reviewed: is she OK?** Run `$S/brooke-ok.sh O/R P`.
    - `OK`: go to step 7.
    - `NOT_OK`: round = round + 1. While the PR is still on Sonnet, run
@@ -154,7 +181,9 @@ Keep a per-issue record in your own notes: issue, PR, agent id, `round`
 6. **Address, then ask for a re-review.** SendMessage the same agent:
    "Run `github-address-pr-review <P>` in your worktree. Reply **in every
    review thread**, not in one top-level comment. Keep the gates green and
-   push. Report each comment's disposition, any follow-up issues you
+   push. One green full test run on the new head is enough: a round that
+   changes only tests needs the narrowed tests plus one full run, and a round
+   that changes only the PR description or the claims ledger needs none. Report each comment's disposition, any follow-up issues you
    recommend, the new head SHA, and whether any code changed."
    - **No code changed** (every comment explained or ignored, same head):
      Brooke can't re-review an unchanged head, and you and she disagree.
@@ -313,7 +342,8 @@ context matters to the next one.
    queue from GitHub.
 3. **Resume.** If a state file exists for the label, read it. Re-adopt an
    issue it lists as in progress, since `next-issue.sh` skips issues that
-   have a branch. Check that issue's PR and agent before going on.
+   have a branch. Check that issue's PR and agent before going on. A design-only
+   agent the file lists is re-adopted the same way: it still waits for "go".
 4. **Fewer, cheaper turns.**
    - Don't check on a running agent or script. You're notified when it
      finishes.
@@ -348,6 +378,11 @@ after that, or needs more than one PR, stop before coding and say exactly what n
 ## Gates
 <lint and test commands> must be green on the exact head you push. Re-run them after any
 later commit, even a comment-only one, and don't amend a gated commit.
+One green full test run on the pushed head is enough; don't repeat a green run to collect
+evidence unless this brief asks. If the test runner retries failures (nextest `retries`),
+a test that passed on its second try is FLAKY, not clean: list every FLAKY line in your
+report, and investigate one that has no open issue as a race your change may have added.
+Wait for a long gate with one bounded wait; never hand back while your own gate runs.
 
 ## Shared machine
 - Never print full process command lines (`ps -f`/`aux`, `pgrep -a`/`-f` output,
@@ -358,7 +393,17 @@ later commit, even a comment-only one, and don't amend a gated commit.
 - Keep scratch files (PR body drafts, logs you won't commit) outside the worktree or under
   its ignored `target/`, so the worktree is clean when you report.
 
+## Design-only (only when this brief says DESIGN-ONLY)
+Another PR is in review. Until I message "go": read, design, and draft code and tests in
+your worktree, but run no gates, builds, tests or containers, don't push, and don't open a
+PR. Send ONE hand-back with your design (approach, files, tests, open questions) and wait.
+On "go", merge origin/<default> first, then implement and gate as usual.
+
 ## When done
+Before review, settle every risk you name: if your report or PR names a residual risk, a
+gap, an untested case or a claim stronger than its evidence, fix it in this PR or say in
+the PR body why it is out of scope (and list it as a candidate follow-up). The reviewer
+reliably flags a named risk left open.
 Don't merge and don't post /prrb. Report the PR URL, gate results with test counts from
 YOUR log, and any out-of-scope problems you found (as candidate follow-up issues, with
 file:line). Keep your context: I'll message you each time Brooke reviews.
@@ -368,7 +413,10 @@ file:line). Keep your context: I'll message you each time Brooke reviews.
 
 | Mistake | Fix |
 |---|---|
-| Starting issue #2 while #1's PR is still open | One at a time. The next implementer starts only after merge or Stuck. |
+| Starting issue #2's gates or builds while #1's PR is still open | Only design-only overlap (step 4a). The next agent builds only after "go", which follows merge or Stuck. |
+| Two design-only agents at once | One. A second waits for the next PR to enter review. |
+| Sending "go" without merging the base first | The design was made before the previous PR merged. "go" always says merge `origin/<default>` first. |
+| Asking for repeated full test runs as evidence | One green run on the pushed head. Flakes retry inside the run where the runner supports it. |
 | Treating one answered round as "Brooke is OK" | Only `brooke-ok.sh` on the **current head** counts. Pushed fixes need `/prrb` and a fresh review. |
 | Reading `mergeStateStatus: CLEAN` as "up to date" | Without a require-up-to-date rule, GitHub shows a stale PR as `CLEAN`, and Brooke still refuses it ("out of date with `main`"). `wait-brooke.sh` checks `compare/<base>...<head>` `behind_by`. When other sessions merge into `main`, expect `STALE`. |
 | Counting a review of an older commit | Both scripts match `commit_id` to the head. Don't eyeball the review list. |
@@ -378,7 +426,6 @@ file:line). Keep your context: I'll message you each time Brooke reviews.
 | Merging over "just a nit" | No nit exception. Two Sonnet rounds, two Opus rounds, then Stuck. |
 | Finishing on the listing taken before the last issue started | Issues get accepted mid-run. Re-run `next-issue.sh` right before the final report (Finishing step 0). |
 | Working through the queue from the first listing | Re-run `next-issue.sh` after every merge or Stuck. Priorities change mid-run. |
-| Prepping the next issue (reading, self-assigning) while a PR is open | Don't. Pick it in step 1 after merge or Stuck. |
 | A bare `gh pr merge` because the script "is being picky" | The script is the gate. Fix what it names. |
 | Using the repo's merge script instead of `merge-if-ready.sh` | Repo tools handle mechanics only. A repo merge script may run only after this skill's checks pass; it never replaces them. |
 | A new agent for a later review round | The original agent has the context. SendMessage it. The one exception is an escalation to Opus, which takes over for every later round. |
