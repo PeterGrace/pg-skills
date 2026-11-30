@@ -10,7 +10,7 @@
 #   REVIEWED <review-id> <sha>   0  a Brooke review exists on the head
 #   STALE <sha>                  3  branch is behind its base; Brooke skips it
 #   NO_REVIEW <sha>              2  no review after 3 /prrb nudges
-#   ERROR <message>              1
+#   ERROR <message>              1  includes 3 failed compare calls in a row
 set -uo pipefail
 
 repo=${1:?usage: wait-brooke.sh <owner/repo> <pr> [--request]}
@@ -20,8 +20,10 @@ bot=brooke-reviews
 max_nudges=3
 nudge_after=300   # Brooke takes at most ~5 minutes
 first_check=90    # no eyes reaction by now means she missed the request
+max_compare_failures=3
 
 nudges=0
+compare_failures=0
 prrb() {
     if ! gh pr comment "$pr" -R "$repo" --body "/prrb" >/dev/null; then
         echo "ERROR could not post /prrb"; exit 1
@@ -42,10 +44,24 @@ while :; do
     # Brooke refuses a branch behind its base. GitHub reports BEHIND only
     # when the base requires up-to-date branches; otherwise a stale PR shows
     # CLEAN. So ask the compare API how far behind the head is.
-    state=$(gh pr view "$pr" -R "$repo" --json mergeStateStatus --jq .mergeStateStatus)
-    base=$(gh api "repos/$repo/pulls/$pr" --jq .base.ref)
-    behind=$(gh api "repos/$repo/compare/$base...$head" --jq .behind_by 2>/dev/null || echo 0)
-    if [ "$state" = BEHIND ] || [ "$state" = DIRTY ] || [ "${behind:-0}" -gt 0 ]; then
+    # On an HTTP error gh prints the error body to stdout, so check the exit
+    # status and that the answer is a number. If it can't tell, it doesn't
+    # nudge on this pass, and gives up after max_compare_failures in a row.
+    state=$(gh pr view "$pr" -R "$repo" --json mergeStateStatus --jq .mergeStateStatus 2>/dev/null)
+    if [ "$state" = BEHIND ] || [ "$state" = DIRTY ]; then echo "STALE $head ($state)"; exit 3; fi
+    if ! base=$(gh api "repos/$repo/pulls/$pr" --jq .base.ref 2>/dev/null) \
+        || ! behind=$(gh api "repos/$repo/compare/$base...$head" --jq .behind_by 2>/dev/null) \
+        || ! [[ $behind =~ ^[0-9]+$ ]]; then
+        compare_failures=$((compare_failures + 1))
+        if [ "$compare_failures" -ge "$max_compare_failures" ]; then
+            echo "ERROR cannot tell whether $head is behind its base" \
+                "($compare_failures compare calls failed in a row)"
+            exit 1
+        fi
+        sleep 30; continue
+    fi
+    compare_failures=0
+    if [ "$behind" -gt 0 ]; then
         echo "STALE $head ($state, $behind behind $base)"; exit 3
     fi
     if [ -n "$pending_request" ]; then prrb; pending_request=; fi
