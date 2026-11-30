@@ -143,6 +143,10 @@ Keep a per-issue record in your own notes: issue, PR, agent id, `round`
      and push, then wait again. No gate re-run for a catch-up merge alone.
    - `NO_REVIEW`: Brooke ignored three `/prrb`s. Read her issue comments on
      the PR for the reason. If there's no fix you can make, go to **Stuck**.
+   - `ERROR cannot tell whether <sha> is behind its base`: three compare-API
+     calls in a row failed, so it can't tell whether the branch is stale. Run
+     `gh api repos/O/R/compare/<base>...<sha>` to see why (a deleted base, an
+     outage), then run it again.
 4a. **Overlap: start the next issue design-only.** Once the PR is open and
    waiting on Brooke, and no design-only agent is running yet:
    - Run step 1 (`next-issue.sh` skips the issue in review, which has a
