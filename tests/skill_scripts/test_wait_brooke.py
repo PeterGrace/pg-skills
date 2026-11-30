@@ -73,6 +73,14 @@ class WaitBrookeTest(unittest.TestCase):
         self.assertTrue(self.last_line(result).startswith("ERROR cannot tell whether abc123"))
         self.assertNotIn("integer", result.stderr)
         self.assertEqual(self.log.read_text(), "", "no /prrb while staleness is unknown")
+        self.assertEqual((self.tmp / "state" / "compare").read_text().strip(), "3")
+
+    def test_a_compare_answer_that_is_not_a_number_is_an_error_not_a_clean_branch(self) -> None:
+        result = self.run_script(["null"], "CLEAN", None, "--request")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(self.last_line(result).startswith("ERROR cannot tell whether abc123"))
+        self.assertEqual(self.log.read_text(), "", "no /prrb while staleness is unknown")
+        self.assertEqual((self.tmp / "state" / "compare").read_text().strip(), "3")
 
     def test_a_failed_compare_call_is_retried_and_a_stale_branch_still_found(self) -> None:
         result = self.run_script(["fail", "2"])
