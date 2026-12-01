@@ -19,6 +19,25 @@ Don't write the feature code yourself. Unlike `github-epic-to-merged-prs`
 there is no epic and no integration branch: each PR targets the default
 branch, and `Closes #N` closes the issue.
 
+**The run is autonomous. Never block it on a question to the user**
+(pgrace, 2026-12-01). Don't call `AskUserQuestion`, and don't end a turn
+waiting for an answer, at any point after the run starts. When a decision
+comes up (an implementer's design question, a product or UX choice, scope):
+1. **Decide it yourself.** Take the implementer's recommendation, or the
+   option that best fits the issue, the user's recorded rules and the
+   project's existing model. If none clearly wins, pick the conservative
+   one: the smallest change, nothing widened, nothing irreversible.
+2. **Record it.** Put the decision and its reason in the brief, the PR
+   body and the state file.
+3. **Leave the alternative to the user.** If the user might want the
+   other option, file a follow-up issue for it (not `accepted`), and list
+   it under "Decisions taken" in the next checkpoint message and in the
+   final report.
+4. **Keep going.** Only a decision that no option can settle safely (the
+   issue is ambiguous, or a "Decide:" issue has no answer) stops that one
+   issue: take it to **Stuck** with the question and move on. Never stop
+   the run for it.
+
 Background reading: catalog concept `/processes/subagent-pr-workflow.md`
 (catalog `peter-grace`, telekin server) and the project's own concept, for
 its gates, quirks and Brooke's behaviour there.
@@ -157,8 +176,10 @@ Keep a per-issue record in your own notes: issue, PR, agent id, `round`
      doesn't push, and sends one design hand-back, then waits.
    - Tell it which PR is in review and which files it touches, so it designs
      against that diff (`gh pr diff <P>`).
-   - Answer its design questions when the hand-back comes. A question that is
-     the user's to decide goes to the user.
+   - Answer its design questions when the hand-back comes, yourself. A
+     question that would be the user's to decide is decided by you under
+     the autonomy rule at the top: recommended or conservative option,
+     recorded, alternative filed as a follow-up. Never ask the user and wait.
    - **Only one PR holds the gates.** Never let the design-only agent build
      while the PR in review is still being addressed.
    - After the current PR merges or goes Stuck and is cleaned up (step 9),
@@ -438,6 +459,7 @@ file:line). Keep your context: I'll message you each time Brooke reviews.
 | Filing follow-ups for every Brooke suggestion | Only verified, out-of-scope, non-duplicate defects or gaps. |
 | Labelling follow-ups `accepted` | Never. The user accepts work. |
 | Stopping the whole run on one stuck issue | Label it `burndown-blocked`, comment, move on. |
+| Asking the user a design or product question mid-run and waiting | Decide it (recommended or conservative option), record it in the PR and the state file, file the alternative as a follow-up, report it afterwards. The run never waits on the user. |
 
 ## Finishing
 
@@ -452,7 +474,9 @@ When `next-issue.sh` prints nothing, or `--max` is reached:
 1. Confirm no worktree or branch of this run is left (`git worktree list`).
 2. Report a table: issue, PR, Brooke rounds, final score, model (with the
    escalation trigger, if any), merged or stuck (with the reason); then the
-   follow-up issues filed.
+   follow-up issues filed; then **Decisions taken**: each decision you made
+   in the user's place, what you chose and why, and the follow-up that
+   holds the alternative.
 3. Record what you learned in the catalog: the project concept gets a dated
    line for the run, and new flakes or Brooke quirks go there too. Put
    anything you decided not to fix in the repo's tracker, per CLAUDE.md.
