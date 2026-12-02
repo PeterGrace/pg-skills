@@ -4,6 +4,8 @@
 Two steps, with the drafting in between done by the agent:
 
     claims_to_issues.py candidates --ledger claims.json --issues issues.json --out candidates.json
+    claims-mcp recheck --catalog claims.json --json > recheck.json   # in a checkout at HEAD
+    claims_to_issues.py drift --recheck recheck.json --candidates candidates.json [--keep kept.json]
     claims_to_issues.py file --repo OWNER/REPO --candidates candidates.json \
         --drafts drafts.json --issues issues.json --results results.json [--dry-run]
 
@@ -29,6 +31,11 @@ it: the claim failed again after that issue, so a new issue is filed that links 
 ``file`` renders every issue body from the ledger, so drafts carry only the judgement: the
 title, the resolution (``code``, ``docs`` or ``blocked``), the suggested fix and its reasons.
 Every issue gets the ``accepted`` label; a ``blocked`` one also gets ``burndown-blocked``.
+
+``drift`` reads ``claims-mcp recheck --json`` output and lists the candidates whose latest
+verdict may be out of date: the claim's source anchor, or an anchor on evidence that the latest
+verdict cites, is no longer current at HEAD (any status but ``moved``). It exits 1 when it
+finds any. ``--keep`` writes the candidates without them.
 
 Claims that share one fix can be filed as one umbrella issue: a group definition (a draft
 with ``group`` and no ``claim_id``) carries the title, resolution and fix, and each member
@@ -451,6 +458,36 @@ def cmd_candidates(args: argparse.Namespace) -> int:
     return 0
 
 
+def drifted(recheck: dict[str, Any], candidates: list[Claim]) -> dict[str, list[dict[str, Any]]]:
+    """Candidate id -> the recheck items that put its latest verdict in doubt."""
+    by_id = {c["id"]: c for c in candidates}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for item in recheck.get("items") or []:
+        claim = by_id.get(str(item.get("claim")))
+        if claim is None or item.get("status") in ("moved", "current"):
+            continue
+        cited = set((latest_verdict(claim) or {}).get("evidence_ids") or [])
+        if item.get("role") == "source" or item.get("evidence") in cited:
+            out.setdefault(claim["id"], []).append(item)
+    return out
+
+
+def cmd_drift(args: argparse.Namespace) -> int:
+    candidates: list[Claim] = load_json(args.candidates)
+    found = drifted(load_json(args.recheck), candidates)
+    for cid, items in found.items():
+        print(f"{cid}:")
+        for item in items:
+            what = item.get("evidence") or item.get("role")
+            print(f"  {what} {item.get('status')}: {item.get('anchor')}: {item.get('detail', '')}")
+    print(f"{len(found)} of {len(candidates)} candidates have a verdict that may be out of date")
+    if args.keep:
+        kept = [c for c in candidates if c["id"] not in found]
+        Path(args.keep).write_text(json.dumps(kept, indent=1), encoding="utf-8")
+        print(f"wrote {len(kept)} candidates to {args.keep}")
+    return 1 if found else 0
+
+
 class Filer:
     """Files or previews issues, keeping results.json current after every issue."""
 
@@ -604,6 +641,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--issues", required=True)
     c.add_argument("--out", required=True)
     c.set_defaults(func=cmd_candidates)
+    d = sub.add_parser("drift", help="list candidates whose verdict recheck puts in doubt")
+    d.add_argument("--recheck", required=True, help="output of claims-mcp recheck --json")
+    d.add_argument("--candidates", required=True)
+    d.add_argument("--keep", help="write the candidates without the drifted ones here")
+    d.set_defaults(func=cmd_drift)
     f = sub.add_parser("file", help="file one issue per draft")
     f.add_argument("--repo", required=True)
     f.add_argument("--candidates", required=True)
