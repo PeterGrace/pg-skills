@@ -59,6 +59,7 @@ it skipped for each of these reasons:
 
 | Reason | Meaning |
 |---|---|
+| `pr-narrative` | The claim is tagged `pr-narrative`: it is about a pull request's own text or what its author ran, not the product. Retire it; don't file it. |
 | `open-issue` | An open issue names the claim id in its title or body. |
 | `awaiting-reaudit` | A closed issue names it and closed after the latest verdict: the fix landed and the claim waits for a re-audit, not a new issue. |
 | `covered-by-children` | A child claim (one `derived_from` it) also fails and gets its own issue. |
@@ -129,8 +130,11 @@ re-audit before anyone implements it.
 
 Drafting is judgement: for each claim, decide which side has to move and write
 the fix. Follow [references/drafting.md](references/drafting.md) exactly. It
-gives the draft format, the resolution rules (`code`, `docs`, `blocked`) and
-how to rewrite an auditor's documentation-only `Fix:` line.
+gives the draft format, the resolution rules (`code`, `docs`, `blocked`,
+`retire`) and how to rewrite an auditor's documentation-only `Fix:` line.
+`retire` is for claims about a pull request rather than the product, such as
+its description's wording, its gate counts or its author's revert checks.
+They are listed for retirement, not filed.
 
 - **Up to 15 candidates:** draft them yourself into `$W/drafts-0.json`.
 - **More:** split `candidates.json` into batches of about 20
@@ -157,24 +161,27 @@ how to rewrite an auditor's documentation-only `Fix:` line.
    isn't a candidate, or appears twice. Fix the drafts and rerun.
 2. Every candidate must have a draft. Compare the claim ids in the drafts with
    `candidates.json` and draft any that are missing.
-3. **Read every `docs` draft yourself.** Its `docs_justification` must show that no
+3. **Read every `retire` draft yourself.** Its claim must be about a pull
+   request (its text, or what its author ran or saw), not about what the product
+   does now. If it states product behaviour, redraft it.
+4. **Read every `docs` draft yourself.** Its `docs_justification` must show that no
    change to code, tests, configuration or scripts could make the claim true. If a
    code change could, switch it to `code`. If you can't tell, switch it to
    `blocked`.
-4. Read a sample of the `code` drafts, at least one from each batch. Look for
+5. Read a sample of the `code` drafts, at least one from each batch. Look for
    fixes that edit docs or restate the claim in disguise, and for doubt the
    drafter skipped over (the auditor says the difference is deliberate, or
    the claim contradicts a rule or another claim). Either one makes the draft
    `blocked`.
-5. **Group drafts that share one fix.** When several drafts propose the same change
-   (for example many claims about past PR runs whose fix is "make the gate record
-   its results"), one issue per claim would make the burndown open many PRs
+6. **Group drafts that share one fix.** When several drafts propose the same change
+   (for example many claims that each want the same missing test helper, or the
+   same check added to one script), one issue per claim would make the burndown open many PRs
    against the same files. Propose an umbrella issue to the user, with the count
    and the shared fix. If they agree, write a group definition and point the
    members at it, in `$W/groups.json` (format in
    [references/groups.md](references/groups.md)). Group members leave the
    individual flow; everything else is filed one per claim.
-6. Look at one rendered body:
+7. Look at one rendered body:
    `python3 -I $S/claims_to_issues.py render --repo "$REPO" --candidates
    "$W/candidates.json" --drafts "$W"/drafts-*.json --claim CLM-NNNN`
    (or `--claim group:SLUG` for an umbrella issue).
@@ -191,7 +198,7 @@ gh issue list -R "$REPO" --state all --limit 100000 \
   --json number,title,body,state,closedAt,url > "$W/issues.json"   # fresh copy
 python3 -I $S/claims_to_issues.py file --repo "$REPO" \
   --candidates "$W/candidates.json" --drafts "$W"/drafts-*.json \
-  --issues "$W/issues.json" --results "$W/results.json"
+  --issues "$W/issues.json" --results "$W/results.json" --retire-out "$W/retire.json"
 ```
 
 If you wrote `$W/groups.json`, add it after the drafts in both commands
@@ -217,7 +224,9 @@ same command.
 ## 7. Report
 
 Report: the repository; the candidate count by verdict; the skip counts by
-reason; the issues filed (`code` / `docs` / `blocked`), with links to the blocked
+reason; the claims to retire (`pr-narrative` skips and `retire` drafts, from
+`retire.json`), with an offer to retire them in the ledger through a PR (claims-mcp
+`retire_claim` with each reason, then `claims-mcp verify`); the issues filed (`code` / `docs` / `blocked`), with links to the blocked
 ones and their questions; and any failures. Mention that
 `github-workflows:github-issue-burndown` works the `accepted` issues and skips
 `burndown-blocked` until a person answers the question and removes the label.
@@ -226,11 +235,12 @@ ones and their questions; and any failures. Mention that
 
 | Mistake | Instead |
 |---|---|
+| Filing "correct the PR description" or "re-run the gate" for a merged PR | That claim is about the PR, not the product. Draft it `retire`. |
 | Copying an auditor's "Fix: reword the docs" line | Ask whether code could make the claim true; if so, that's the fix. If unsure, use `blocked`. |
 | Filing one issue for a parent claim and more for its children | The script drops parents with failing children. Don't add them back. |
 | Filing a `stale-rollup` parent | Its failing children were retired or fixed since its verdict. It needs a re-audit. |
 | Skipping the recheck because the ledger "looks recent" | Code moves daily. Run step 3 every time. |
-| Dozens of issues with the same fix | Offer one umbrella issue (step 5, item 5). |
+| Dozens of issues with the same fix | Offer one umbrella issue (step 5, item 6). |
 | Filing again for a claim whose issue closed after its verdict | That claim needs a re-audit, not an issue. |
 | Editing `claims.json` to retire or restate a claim | Out of scope. The issue's fix may say to re-audit the claim, through claims-mcp. |
 | Filing before the user has seen the counts | Confirm first, unless they already said to file. |

@@ -20,6 +20,7 @@ Write a JSON array to the output path you were given, one object per claim:
   "fix": "Markdown: what to change, where, and the test that proves it.",
   "docs_justification": "Only when resolution is docs.",
   "blocked_question": "Only when resolution is blocked.",
+  "retire_reason": "Only when resolution is retire.",
   "done_when": ["Optional. Replaces the default checklist."]
 }
 ```
@@ -51,10 +52,29 @@ documentation only so that the docs describe the corrected behaviour.
   with a test, an assertion, logging or a script output that records the fact.
   Then, if that evidence shows the product differs from the claim, change the
   product. Say both steps in the fix.
-- **Claims about a process or a past run** (for example "the gate ran with
-  NEXTEST_TEST_THREADS=12"): the code fix makes the process record the fact from
-  now on, for example a gate script that prints the setting. Say that the past run
-  itself can't be re-proved, so the re-audit checks the next run.
+
+### `retire` (the claim is about a pull request, not the product)
+
+Many claims come from auditing a pull request, and some of them are about the PR
+itself rather than the product. Once the PR has merged, no product change can make
+those true, and correcting a merged PR's description helps nobody. Draft these as
+`retire` with a one-line `retire_reason`. They are not filed. They are listed to
+be retired in the ledger. A claim is about the PR when its subject is:
+
+- the PR description's or changelog's own wording or numbers ("PR body: 5 of the
+  new tests fail");
+- what the author ran during the PR: gate results and test counts at some head,
+  repeat-run counts, "passed 200 of 200";
+- an experiment the author did: a revert or mutation check, an injected sleep, a
+  by-hand compile-fail, a measurement, a reproduction, a cause found while
+  debugging;
+- what the change did to the repository ("the diff leaves test X unchanged", "the
+  ledger will gain these claims").
+
+A claim that came from a PR body but states what the product does now ("stores::add
+holds no account transaction while the pool connects") is a product claim: draft
+it as `code`, `docs` or `blocked` as usual. When a claim mixes both, draft it on
+its product part. If you can't tell which kind a claim is, use `blocked`.
 
 ### `docs` (rare)
 
@@ -75,7 +95,8 @@ change. For example:
 - the claim contradicts another claim, a design document or a safety rule;
 - making the claim true would remove a safeguard, break a public interface, or
   needs a product decision;
-- the claim is too vague to test, or you can't find what it refers to.
+- the claim is too vague to test, or you can't find what it refers to;
+- you can't tell whether the claim is about the product or about the PR.
 
 `blocked_question` names the decision and its two options, for example: "Should
 begin_entitlement lock the catalog row before the target's membership row, as

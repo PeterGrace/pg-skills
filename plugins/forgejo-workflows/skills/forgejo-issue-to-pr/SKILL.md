@@ -209,7 +209,7 @@ The gates in Step 6 check that the code builds and its tests pass. This step che
 - the path of the draft PR body;
 - the repo path and the commit range `<default-branch>..HEAD`;
 - the mode and, in ledger mode, the ledger path and whether to pass it as `catalog` on every call;
-- the instruction: "Follow the claims-audit skill's 'Auditing a pull request' section. Return, per claim: id (ledger mode only), statement, verdict, key evidence locator, ours or elsewhere, and the `Fix:` step for anything not supported; then the `recheck` findings and the evidence ids you recorded."
+- the instruction: "Follow the claims-audit skill's 'Auditing a pull request' section. Tag every claim about this PR itself rather than the product (the body's own wording, gate results and test counts, revert or mutation checks, measurements, reproductions) `pr-narrative`. Return, per claim: id (ledger mode only), statement, verdict, key evidence locator, ours or elsewhere, whether it is `pr-narrative`, and the `Fix:` step for anything not supported; then the `recheck` findings and the evidence ids you recorded."
 
 Do **not** give it your plan, reasoning or summary of what you did. That is the producer's account, and the audit must not rest on it.
 
@@ -217,6 +217,7 @@ Do **not** give it your plan, reasoning or summary of what you did. That is the 
 - **Refuted and ours.** These are claims from the issue or the PR body, or existing claims whose anchors this diff changed. Fix them. Fix the code, then go back through Step 6 and commit. If what was wrong is a statement in the PR body, correct the draft instead. Then send the same auditor (SendMessage resumes a finished subagent) the new commit range and the list of claims to re-audit; if it can't be resumed, start a fresh auditor on the same model with the previous hand-back. Repeat until no "ours" claim is refuted. If you can't get there after a few honest attempts, treat it like a validation failure: don't push, and report to the user.
 - **Refuted and elsewhere.** These are problems in code this PR didn't touch. They stay recorded as refuted with their `Fix:` step and don't block the PR. List them in the PR body as pre-existing.
 - **`not_enough_info`.** These never block. List each with what would decide it.
+- **`pr-narrative` claims must not stay open.** Once the PR merges, nothing can make them true, and `github-claims-to-issues` only lists them for retirement. Before the PR opens, each must be `supported`. Otherwise, attach the evidence that decides it (a log, the record of the run) and re-audit, or remove the statement from the draft body and have the auditor retire the claim (ledger mode), with the reason "statement removed from the PR body".
 
 Check the auditor's numbers against `audit_report` (ledger mode) before you copy them into the PR body. An agent's summary is not evidence.
 
