@@ -21,6 +21,11 @@ A claim is a candidate when it is active (not retired), its latest verdict is ``
 * an active child claim (one whose ``derived_from`` names it) that is itself refuted or
   not_enough_info: the child's issue covers it.
 
+A claim tagged ``pr-narrative`` is never filed: its subject is a pull request's own text or
+what its author ran or saw (gate results, revert checks, measurements), which no product
+change can make true. It is listed to retire instead. A drafter can give the same verdict to
+an untagged claim with the ``retire`` resolution.
+
 A parent claim is skipped as a stale roll-up when a child that was failing when the parent's
 latest verdict was recorded has since been retired or become supported: the failure behind
 the verdict is gone, so the parent needs a re-audit, not an issue.
@@ -54,7 +59,8 @@ from pathlib import Path
 from typing import Any
 
 OPEN_VERDICTS = ("refuted", "not_enough_info")
-RESOLUTIONS = ("code", "docs", "blocked")
+RESOLUTIONS = ("code", "docs", "blocked", "retire")
+NARRATIVE_TAG = "pr-narrative"
 ACCEPTED = "accepted"
 BLOCKED = "burndown-blocked"
 MARKER = "<!-- claims-to-issues: {id} -->"
@@ -145,11 +151,14 @@ def find_candidates(ledger: dict[str, Any], issues: list[Issue]) -> tuple[list[C
     claims: list[Claim] = ledger.get("claims") or []
     by_id = {c["id"]: c for c in claims}
     children = children_index(claims)
-    skipped: dict[str, list[str]] = {"open-issue": [], "awaiting-reaudit": [],
+    skipped: dict[str, list[str]] = {"pr-narrative": [], "open-issue": [], "awaiting-reaudit": [],
                                      "covered-by-children": [], "stale-rollup": []}
     candidates: list[Claim] = []
     for claim in claims:
         if not is_open_claim(claim):
+            continue
+        if NARRATIVE_TAG in (claim.get("tags") or []):
+            skipped["pr-narrative"].append(claim["id"])
             continue
         failing_children = [c["id"] for c in children.get(claim["id"], []) if is_open_claim(c)]
         if failing_children:
@@ -302,6 +311,10 @@ def validate_judgement(draft: dict[str, Any], name: str) -> str:
         return f"{name}: empty title"
     if draft.get("resolution") not in RESOLUTIONS:
         return f"{name}: resolution must be one of {', '.join(RESOLUTIONS)}"
+    if draft["resolution"] == "retire":
+        if not str(draft.get("retire_reason", "")).strip():
+            return f"{name}: a retire resolution needs retire_reason (why no product change applies)"
+        return ""
     if not str(draft.get("fix", "")).strip():
         return f"{name}: empty fix"
     if draft["resolution"] == "docs" and not str(draft.get("docs_justification", "")).strip():
@@ -328,6 +341,8 @@ def validate_draft(draft: dict[str, Any], candidates: dict[str, Claim],
         slug = str(draft.get("group", ""))
         if not GROUP_SLUG.match(slug):
             return f"group {slug!r}: slug must be lowercase letters, digits and hyphens"
+        if draft.get("resolution") == "retire":
+            return f"group {slug}: a group cannot be retired; leave its claims out of the group"
         return validate_judgement(draft, f"group {slug}")
     cid = draft.get("claim_id")
     if cid not in candidates:
@@ -499,6 +514,7 @@ class Filer:
         self.results: dict[str, str] = (json.loads(self.results_path.read_text(encoding="utf-8"))
                                         if self.results_path.exists() else {})
         self.tally = {"filed": 0, "appended": 0, "skipped": 0, "failed": 0}
+        self.retire: list[dict[str, str]] = []
 
     def record(self, key: str, url: str) -> None:
         self.results[key] = url
@@ -533,6 +549,10 @@ class Filer:
         return url
 
     def file_claim(self, claim: Claim, draft: dict[str, Any]) -> None:
+        if draft["resolution"] == "retire":
+            self.retire.append({"claim_id": claim["id"], "reason": str(draft["retire_reason"]).strip()})
+            print(f"{claim['id']}: not filed; retire: {str(draft['retire_reason']).strip()}")
+            return
         if self.uncovered(claim):
             self.create(claim["id"], render_title(claim["id"], draft["title"]),
                         render_body(claim, draft, self.repo), draft["resolution"])
@@ -593,9 +613,11 @@ def cmd_file(args: argparse.Namespace) -> int:
         elif "group" not in draft:
             filer.file_claim(candidates[draft["claim_id"]], draft)
     t = filer.tally
+    if args.retire_out:
+        Path(args.retire_out).write_text(json.dumps(filer.retire, indent=1), encoding="utf-8")
     verb = "would file" if args.dry_run else "filed"
     print(f"{verb} {t['filed']}, appended to {t['appended']} group issues, "
-          f"skipped {t['skipped']}, failed {t['failed']}")
+          f"skipped {t['skipped']}, failed {t['failed']}, to retire {len(filer.retire)}")
     return 1 if t["failed"] else 0
 
 
@@ -623,6 +645,9 @@ def cmd_render(args: argparse.Namespace) -> int:
     if not found:
         print(f"no draft for {args.claim}", file=sys.stderr)
         return 2
+    if found[0].get("resolution") == "retire":
+        print(f"{args.claim} is drafted to retire, not file: {found[0].get('retire_reason', '')}")
+        return 0
     if "group" in found[0]:
         print(f"{args.claim} is filed in group {found[0]['group']}; render group:{found[0]['group']}",
               file=sys.stderr)
@@ -653,6 +678,7 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--issues", required=True)
     f.add_argument("--results", required=True)
     f.add_argument("--dry-run", action="store_true")
+    f.add_argument("--retire-out", help="write the claims drafted as retire here (JSON)")
     f.set_defaults(func=cmd_file)
     r = sub.add_parser("render", help="print one draft's (or group:SLUG's) title and body")
     r.add_argument("--repo", required=True)

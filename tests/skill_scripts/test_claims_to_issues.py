@@ -133,6 +133,16 @@ class CandidateTests(unittest.TestCase):
         candidates, _ = cti.find_candidates({"claims": [claim("CLM-1"), later]}, [])
         self.assertEqual([c["id"] for c in candidates], ["CLM-1"])
 
+    def test_pr_narrative_tag_is_never_filed(self) -> None:
+        narrative = claim("CLM-1")
+        narrative["tags"] = ["from-issue:9", "pr-narrative"]
+        source_only = claim("CLM-2")
+        source_only["tags"] = ["pr-body"]  # where it came from, not what it is about
+        candidates, skipped = cti.find_candidates({"claims": [narrative, source_only]},
+                                                  [issue(5, "x")])
+        self.assertEqual(skipped["pr-narrative"], ["CLM-1"])
+        self.assertEqual([c["id"] for c in candidates], ["CLM-2"])
+
     def test_record_drops_seals_and_extracts_fix(self) -> None:
         candidates, _ = cti.find_candidates({"claims": [claim("CLM-1")]}, [])
         record = candidates[0]
@@ -249,6 +259,45 @@ class FileTests(unittest.TestCase):
                                        results={"CLM-2": "https://github.com/o/r/issues/8"})
         self.assertEqual(code, 0)
         self.assertEqual([c for c in calls if c[:2] == ["issue", "create"]], [])
+
+
+class RetireTests(FileTests):
+    def test_retire_draft_is_listed_not_filed(self) -> None:
+        drafts = [draft("CLM-1", resolution="retire", fix="", retire_reason="PR body wording."),
+                  draft("CLM-2")]
+        code, calls, out = self.run_file(drafts, [])
+        self.assertEqual(code, 0, out)
+        creates = [c for c in calls if c[:2] == ["issue", "create"]]
+        self.assertEqual(len(creates), 1)
+        self.assertIn("[CLM-2] lock order is wrong", creates[0])
+        self.assertIn("CLM-1: not filed; retire: PR body wording.", out)
+        self.assertIn("to retire 1", out)
+
+    def test_retire_needs_a_reason(self) -> None:
+        code, calls, _ = self.run_file([draft("CLM-1", resolution="retire")], [])
+        self.assertEqual((code, calls), (2, []))
+
+    def test_group_cannot_retire(self) -> None:
+        g = {"group": "g", "title": "t", "resolution": "retire", "retire_reason": "x", "fix": "f"}
+        code, calls, _ = self.run_file([g, {"claim_id": "CLM-1", "group": "g", "title": "t"}], [])
+        self.assertEqual((code, calls), (2, []))
+
+    def test_retire_out_file(self) -> None:
+        candidates, _ = cti.find_candidates({"claims": [claim("CLM-1")]}, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "c.json").write_text(json.dumps(candidates))
+            (d / "d.json").write_text(json.dumps(
+                [draft("CLM-1", resolution="retire", retire_reason="ran once")]))
+            (d / "i.json").write_text("[]")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cti.main(["file", "--repo", "o/r", "--dry-run", "--candidates",
+                                 str(d / "c.json"), "--drafts", str(d / "d.json"), "--issues",
+                                 str(d / "i.json"), "--results", str(d / "r.json"),
+                                 "--retire-out", str(d / "x.json")])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads((d / "x.json").read_text()),
+                             [{"claim_id": "CLM-1", "reason": "ran once"}])
 
 
 def item(cid: str, status: str = "changed", role: str = "evidence",

@@ -11,8 +11,8 @@ judgement fields as a claim's draft, plus an optional `summary`:
 
 ```json
 {
-  "group": "gate-records",
-  "title": "gate.sh: record head, exit codes and test counts",
+  "group": "store-timeouts",
+  "title": "Bound every store connect with store_connect_timeout",
   "summary": "Why these claims are tracked together, in one or two sentences.",
   "resolution": "code",
   "fix": "Markdown: the shared change, where, and the test that proves it.",
