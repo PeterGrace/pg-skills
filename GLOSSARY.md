@@ -105,6 +105,14 @@ Marks an issue I've triaged and want implemented. `github-issue-burndown` works
 through the open `accepted` issues, highest priority first. **Adapt:** pass your own
 label.
 
+### The `burndown-blocked` label
+
+Marks an `accepted` issue that needs a person's decision before it can be worked.
+`github-issue-burndown` adds it when it gets stuck and skips issues that carry it;
+`github-claims-to-issues` adds it when it can't tell whether the product or the
+claim should change. Remove it once the question is answered. **Adapt:** pass
+your own label to `next-issue.sh`, and rename it in `claims_to_issues.py`.
+
 ### Milestone integration branches (`milestone/<epic>-<slug>`)
 
 `github-epic-to-merged-prs` merges each sub-issue's PR into one integration branch
