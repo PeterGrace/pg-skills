@@ -24,8 +24,10 @@ skill's base directory and run them by absolute path:
 ## 1. Set up
 
 1. Resolve the repository to `OWNER/REPO` (`gh repo view --json nameWithOwner -q
-   .nameWithOwner` inside a checkout, or the name the user gave). Note a local
-   checkout's path if there is one; drafters read code there.
+   .nameWithOwner` inside a checkout, or the name the user gave), and its default
+   branch (`gh repo view "$REPO" --json defaultBranchRef -q .defaultBranchRef.name`,
+   call it `$DEFAULT_BRANCH`). Note a local checkout's path (`$CHECKOUT`) if there
+   is one: step 3 rechecks there, and drafters read code there.
 2. Make a work directory: `W=$(mktemp -d)` (or the session scratchpad).
 3. Get the ledger as it is on the default branch:
 
@@ -73,7 +75,57 @@ If there are no candidates, report the skip counts and stop. If a `stale-rollup`
 claim already has an open issue (filed before this check existed), comment on that
 issue that the claim needs a re-audit rather than a code change.
 
-## 3. Draft one issue per candidate
+## 3. Check that the verdicts are current
+
+A verdict recorded before the code changed may no longer hold: a refuted claim may
+have been fixed since, and a not-enough-info claim may now be decidable. Filing
+on such a verdict sends the burndown after work that is already done. Check
+with claims-mcp's `recheck`, which compares every anchor in the ledger with HEAD.
+
+1. Get a checkout at the default branch's HEAD, with full history (recheck needs
+   the recorded commits). With a local checkout, add a detached worktree and
+   remove it when you are done:
+
+   ```bash
+   git -C "$CHECKOUT" fetch -q origin
+   git -C "$CHECKOUT" worktree add -q --detach "$W/head" "origin/$DEFAULT_BRANCH"
+   ```
+
+   Without one, `gh repo clone "$REPO" "$W/head"` (not shallow). Check that
+   `$W/head/claims.json` (or the ledger's path) is the same file as
+   `$W/claims.json` (`cmp`). If it isn't, the default branch moved: fetch both again.
+2. Run recheck. It exits 1 whenever any anchor is out of date, which is normal for
+   a large ledger:
+
+   ```bash
+   (cd "$W/head" && claims-mcp recheck --catalog claims.json --json > "$W/recheck.json"); true
+   python3 -I $S/claims_to_issues.py drift --recheck "$W/recheck.json" \
+     --candidates "$W/candidates.json" --keep "$W/current.json"
+   ```
+
+   `drift` lists the candidates whose verdict is in doubt: the claim's source
+   anchor, or an anchor on evidence that the latest verdict cites, has changed,
+   gone missing or been overturned since it was recorded. Anchors that only moved
+   to new line numbers don't count. It exits 1 if it lists any.
+3. If it lists none, go on with `candidates.json`. If it lists some, ask the user
+   which of these to do:
+   - **Re-audit them first** (recommended). Re-audit each listed claim against
+     HEAD with the `claims-audit` skill, get the updated `claims.json` onto the
+     default branch, and start this skill again from step 1.
+   - **File the rest now.** `cp "$W/current.json" "$W/candidates.json"`, and
+     report the left-out ids as needing a re-audit.
+   - **File them all anyway.** Each listed claim's issue then needs a note on
+     which anchors changed.
+
+   If the user already said to file without asking, take **File the rest now**.
+4. Remove the worktree: `git -C "$CHECKOUT" worktree remove "$W/head"`.
+
+To check issues already filed, run `drift` the same way with a candidates file
+built from those claims (`candidates` against an issue list from before they were
+filed). Then comment on each listed issue with the changed anchors, asking for a
+re-audit before anyone implements it.
+
+## 4. Draft one issue per candidate
 
 Drafting is judgement: for each claim, decide which side has to move and write
 the fix. Follow [references/drafting.md](references/drafting.md) exactly. It
@@ -91,7 +143,7 @@ how to rewrite an auditor's documentation-only `Fix:` line.
   full) and follow it. Ask for a reply of only the counts per resolution.
   Never let a subagent call `gh issue create` or the `file` command.
 
-## 4. Check the drafts
+## 5. Check the drafts
 
 1. Validate and preview every draft without filing:
 
@@ -127,7 +179,7 @@ how to rewrite an auditor's documentation-only `Fix:` line.
    "$W/candidates.json" --drafts "$W"/drafts-*.json --claim CLM-NNNN`
    (or `--claim group:SLUG` for an umbrella issue).
 
-## 5. Confirm, then file
+## 6. Confirm, then file
 
 Issues are public and notify watchers. Unless the user already told you to file
 without asking, ask once. Give the repository, how many issues of each verdict
@@ -162,7 +214,7 @@ group's slug the same from run to run so this works.
 If any issue fails to file (exit 1), read the error, fix the cause, and rerun the
 same command.
 
-## 6. Report
+## 7. Report
 
 Report: the repository; the candidate count by verdict; the skip counts by
 reason; the issues filed (`code` / `docs` / `blocked`), with links to the blocked
@@ -177,7 +229,8 @@ ones and their questions; and any failures. Mention that
 | Copying an auditor's "Fix: reword the docs" line | Ask whether code could make the claim true; if so, that's the fix. If unsure, use `blocked`. |
 | Filing one issue for a parent claim and more for its children | The script drops parents with failing children. Don't add them back. |
 | Filing a `stale-rollup` parent | Its failing children were retired or fixed since its verdict. It needs a re-audit. |
-| Dozens of issues with the same fix | Offer one umbrella issue (step 4, item 5). |
+| Skipping the recheck because the ledger "looks recent" | Code moves daily. Run step 3 every time. |
+| Dozens of issues with the same fix | Offer one umbrella issue (step 5, item 5). |
 | Filing again for a claim whose issue closed after its verdict | That claim needs a re-audit, not an issue. |
 | Editing `claims.json` to retire or restate a claim | Out of scope. The issue's fix may say to re-audit the claim, through claims-mcp. |
 | Filing before the user has seen the counts | Confirm first, unless they already said to file. |

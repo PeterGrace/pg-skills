@@ -251,6 +251,52 @@ class FileTests(unittest.TestCase):
         self.assertEqual([c for c in calls if c[:2] == ["issue", "create"]], [])
 
 
+def item(cid: str, status: str = "changed", role: str = "evidence",
+         evidence: str | None = "EVD-2") -> dict[str, Any]:
+    i: dict[str, Any] = {"claim": cid, "role": role, "anchor": "src/a.rs:10-20 @ abcdef012345",
+                         "status": status, "detail": "lines changed"}
+    if evidence is not None and role == "evidence":
+        i["evidence"] = evidence
+    return i
+
+
+class DriftTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.candidates, _ = cti.find_candidates({"claims": [claim("CLM-1"), claim("CLM-2")]}, [])
+
+    def test_cited_evidence_and_source_count(self) -> None:
+        recheck = {"items": [item("CLM-1"), item("CLM-2", role="source")]}
+        found = cti.drifted(recheck, self.candidates)
+        self.assertEqual(sorted(found), ["CLM-1", "CLM-2"])
+
+    def test_moved_uncited_and_unknown_do_not_count(self) -> None:
+        recheck = {"items": [item("CLM-1", status="moved"), item("CLM-1", evidence="EVD-1"),
+                             item("CLM-9")]}
+        self.assertEqual(cti.drifted(recheck, self.candidates), {})
+
+    def test_every_other_status_counts(self) -> None:
+        for status in ("missing", "overturned", "commit_missing", "unpinned"):
+            self.assertEqual(list(cti.drifted({"items": [item("CLM-1", status=status)]},
+                                              self.candidates)), ["CLM-1"], status)
+
+    def test_command_keeps_the_rest_and_exits_1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "c.json").write_text(json.dumps(self.candidates))
+            (d / "r.json").write_text(json.dumps({"items": [item("CLM-1")]}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = cti.main(["drift", "--recheck", str(d / "r.json"), "--candidates",
+                                 str(d / "c.json"), "--keep", str(d / "k.json")])
+            self.assertEqual(code, 1)
+            self.assertIn("1 of 2 candidates", out.getvalue())
+            self.assertEqual([c["id"] for c in json.loads((d / "k.json").read_text())], ["CLM-2"])
+            (d / "r.json").write_text(json.dumps({"items": []}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cti.main(["drift", "--recheck", str(d / "r.json"),
+                                           "--candidates", str(d / "c.json")]), 0)
+
+
 def group(slug: str = "gate", **over: Any) -> dict[str, Any]:
     g: dict[str, Any] = {"group": slug, "title": "gate.sh records results", "resolution": "code",
                          "fix": "Record head, exit codes and counts.", "summary": "Shared fix."}
