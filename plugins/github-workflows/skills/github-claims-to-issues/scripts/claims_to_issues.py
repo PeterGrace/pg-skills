@@ -19,12 +19,21 @@ A claim is a candidate when it is active (not retired), its latest verdict is ``
 * an active child claim (one whose ``derived_from`` names it) that is itself refuted or
   not_enough_info: the child's issue covers it.
 
+A parent claim is skipped as a stale roll-up when a child that was failing when the parent's
+latest verdict was recorded has since been retired or become supported: the failure behind
+the verdict is gone, so the parent needs a re-audit, not an issue.
+
 A closed issue that names the claim but was closed before its latest verdict does not cover
 it: the claim failed again after that issue, so a new issue is filed that links the old one.
 
 ``file`` renders every issue body from the ledger, so drafts carry only the judgement: the
 title, the resolution (``code``, ``docs`` or ``blocked``), the suggested fix and its reasons.
 Every issue gets the ``accepted`` label; a ``blocked`` one also gets ``burndown-blocked``.
+
+Claims that share one fix can be filed as one umbrella issue: a group definition (a draft
+with ``group`` and no ``claim_id``) carries the title, resolution and fix, and each member
+draft names the group. If an open issue already carries the group's marker, the new members
+are appended to its claims table instead of filing another issue.
 """
 
 from __future__ import annotations
@@ -42,6 +51,8 @@ RESOLUTIONS = ("code", "docs", "blocked")
 ACCEPTED = "accepted"
 BLOCKED = "burndown-blocked"
 MARKER = "<!-- claims-to-issues: {id} -->"
+GROUP_MARKER = "<!-- claims-to-issues: group {slug} -->"
+GROUP_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 BODY_LIMIT = 60000  # GitHub refuses bodies over 65536 characters.
 LABELS = {
     ACCEPTED: ("0E8A16", "Triaged and ready to implement"),
@@ -98,6 +109,22 @@ def coverage(claim: Claim, issues: list[Issue]) -> tuple[str, list[Issue]]:
     return "", named
 
 
+def changed_since(child: Claim, when: str) -> bool:
+    """True when the child was failing at ``when`` and is now retired or supported."""
+    before = [v for v in child.get("verdicts") or [] if str(v.get("recorded_at", "")) <= when]
+    if not before or before[-1].get("verdict") not in OPEN_VERDICTS:
+        return False
+    if child.get("status", {}).get("state") != "active":
+        return True
+    now = latest_verdict(child) or {}
+    return now.get("verdict") == "supported"
+
+
+def is_stale_rollup(claim: Claim, kids: list[Claim]) -> bool:
+    when = str((latest_verdict(claim) or {}).get("recorded_at", ""))
+    return any(changed_since(child, when) for child in kids)
+
+
 def children_index(claims: list[Claim]) -> dict[str, list[Claim]]:
     children: dict[str, list[Claim]] = {}
     for claim in claims:
@@ -111,7 +138,8 @@ def find_candidates(ledger: dict[str, Any], issues: list[Issue]) -> tuple[list[C
     claims: list[Claim] = ledger.get("claims") or []
     by_id = {c["id"]: c for c in claims}
     children = children_index(claims)
-    skipped: dict[str, list[str]] = {"open-issue": [], "awaiting-reaudit": [], "covered-by-children": []}
+    skipped: dict[str, list[str]] = {"open-issue": [], "awaiting-reaudit": [],
+                                     "covered-by-children": [], "stale-rollup": []}
     candidates: list[Claim] = []
     for claim in claims:
         if not is_open_claim(claim):
@@ -119,6 +147,9 @@ def find_candidates(ledger: dict[str, Any], issues: list[Issue]) -> tuple[list[C
         failing_children = [c["id"] for c in children.get(claim["id"], []) if is_open_claim(c)]
         if failing_children:
             skipped["covered-by-children"].append(claim["id"])
+            continue
+        if is_stale_rollup(claim, children.get(claim["id"], [])):
+            skipped["stale-rollup"].append(claim["id"])
             continue
         reason, related = coverage(claim, issues)
         if reason:
@@ -258,25 +289,113 @@ def render_title(claim_id: str, title: str) -> str:
     return title if title.startswith(f"[{claim_id}]") else f"[{claim_id}] {title}"
 
 
-def validate_draft(draft: dict[str, Any], candidates: dict[str, Claim]) -> str:
-    """Returns "" if the draft is usable, otherwise what is wrong with it."""
+def validate_judgement(draft: dict[str, Any], name: str) -> str:
+    """Checks the title, resolution, fix and their reasons, shared by claims and groups."""
+    if not str(draft.get("title", "")).strip():
+        return f"{name}: empty title"
+    if draft.get("resolution") not in RESOLUTIONS:
+        return f"{name}: resolution must be one of {', '.join(RESOLUTIONS)}"
+    if not str(draft.get("fix", "")).strip():
+        return f"{name}: empty fix"
+    if draft["resolution"] == "docs" and not str(draft.get("docs_justification", "")).strip():
+        return f"{name}: a docs resolution needs docs_justification (why no code change can make the claim true)"
+    if draft["resolution"] == "blocked" and not str(draft.get("blocked_question", "")).strip():
+        return f"{name}: a blocked resolution needs blocked_question (what a person must decide)"
+    done = draft.get("done_when")
+    if done is not None and not (isinstance(done, list) and all(isinstance(d, str) for d in done)):
+        return f"{name}: done_when must be a list of strings"
+    return ""
+
+
+def is_group_definition(draft: dict[str, Any]) -> bool:
+    return "claim_id" not in draft and "group" in draft
+
+
+def validate_draft(draft: dict[str, Any], candidates: dict[str, Claim],
+                   groups: set[str] | None = None) -> str:
+    """Returns "" if the draft is usable, otherwise what is wrong with it.
+
+    ``groups`` is the set of defined group slugs; a member draft must name one of them.
+    """
+    if is_group_definition(draft):
+        slug = str(draft.get("group", ""))
+        if not GROUP_SLUG.match(slug):
+            return f"group {slug!r}: slug must be lowercase letters, digits and hyphens"
+        return validate_judgement(draft, f"group {slug}")
     cid = draft.get("claim_id")
     if cid not in candidates:
         return f"claim_id {cid!r} is not a candidate"
-    if not str(draft.get("title", "")).strip():
-        return f"{cid}: empty title"
-    if draft.get("resolution") not in RESOLUTIONS:
-        return f"{cid}: resolution must be one of {', '.join(RESOLUTIONS)}"
-    if not str(draft.get("fix", "")).strip():
-        return f"{cid}: empty fix"
-    if draft["resolution"] == "docs" and not str(draft.get("docs_justification", "")).strip():
-        return f"{cid}: a docs resolution needs docs_justification (why no code change can make the claim true)"
-    if draft["resolution"] == "blocked" and not str(draft.get("blocked_question", "")).strip():
-        return f"{cid}: a blocked resolution needs blocked_question (what a person must decide)"
-    done = draft.get("done_when")
-    if done is not None and not (isinstance(done, list) and all(isinstance(d, str) for d in done)):
-        return f"{cid}: done_when must be a list of strings"
-    return ""
+    if "group" in draft:
+        if draft["group"] not in (groups or set()):
+            return f"{cid}: group {draft['group']!r} is not defined"
+        if not str(draft.get("title", "")).strip():
+            return f"{cid}: empty title (the gap, shown in the group's table)"
+        return ""
+    return validate_judgement(draft, str(cid))
+
+
+def validate_drafts(drafts: list[dict[str, Any]], candidates: dict[str, Claim]) -> list[str]:
+    groups = [str(d.get("group")) for d in drafts if is_group_definition(d)]
+    errors = [e for e in (validate_draft(d, candidates, set(groups)) for d in drafts) if e]
+    errors += [f"group {g}: defined twice" for g in sorted(set(groups)) if groups.count(g) > 1]
+    ids = [str(d.get("claim_id")) for d in drafts if not is_group_definition(d)]
+    errors += [f"{i}: drafted twice" for i in sorted(set(ids)) if ids.count(i) > 1]
+    return errors
+
+
+def group_rows(members: list[tuple[Claim, dict[str, Any]]]) -> list[str]:
+    rows = []
+    for claim, draft in members:
+        verdict = (latest_verdict(claim) or {}).get("verdict", "")
+        statement = str(claim.get("statement", ""))
+        if len(statement) > 240:
+            statement = statement[:237] + "..."
+        rows.append(f"| `{claim['id']}` | {verdict} | {cell(statement)} | {cell(draft['title'])} | "
+                    f"{cell(str(claim.get('source') or '')[:120])} |")
+    return rows
+
+
+TABLE_HEAD = ["| Claim | Verdict | Statement | Gap | Source |", "|---|---|---|---|---|"]
+
+
+def render_group_body(group: dict[str, Any], members: list[tuple[Claim, dict[str, Any]]]) -> str:
+    out: list[str] = [GROUP_MARKER.format(slug=group["group"]), ""]
+    summary = str(group.get("summary", "")).strip() or (
+        f"{len(members)} claims in `claims.json` are refuted or not enough info and share one fix, "
+        "so they are tracked together.")
+    out += [summary, "", "## Suggested fix", "", str(group["fix"]).strip(), ""]
+    if group["resolution"] == "docs":
+        out += ["### Why this is a documentation change", "",
+                str(group["docs_justification"]).strip(), ""]
+    if group["resolution"] == "blocked":
+        out += [f"## Why this is `{BLOCKED}`", "",
+                "Whether the product or its specification should change is in doubt. A person "
+                "needs to decide:", "", str(group["blocked_question"]).strip(), "",
+                f"Remove `{BLOCKED}` once the answer is written here.", ""]
+    done = group.get("done_when") or [
+        "The product does what these claims state, and tests or other recorded evidence show it.",
+        "Each claim below is re-audited in `claims.json` and its latest verdict is `supported`.",
+    ]
+    out += ["## Done when", ""] + [f"- [ ] {d}" for d in done] + [""]
+    out += ["## Claims covered", ""] + TABLE_HEAD + group_rows(members) + [""]
+    out.append("_Filed from the claims ledger by `github-claims-to-issues` as one umbrella issue._")
+    body = "\n".join(out)
+    if len(body) > BODY_LIMIT:
+        body = body[:BODY_LIMIT] + "\n\n…(cut to fit GitHub's limit; the claim ids are in `claims.json`)"
+    return body
+
+
+def open_group_issue(slug: str, issues: list[Issue]) -> Issue | None:
+    marker = GROUP_MARKER.format(slug=slug)
+    for issue in issues:
+        if is_open_issue(issue) and marker in (issue.get("body") or ""):
+            return issue
+    return None
+
+
+def append_to_group_body(body: str, members: list[tuple[Claim, dict[str, Any]]]) -> str:
+    return (body.rstrip() + "\n\n## More claims covered\n\n"
+            + "\n".join(TABLE_HEAD + group_rows(members)) + "\n")
 
 
 # ---- gh ----------------------------------------------------------------------------------
@@ -299,6 +418,12 @@ def create_issue(repo: str, title: str, body: str, labels: list[str]) -> str:
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "gh issue create failed")
     return result.stdout.strip().splitlines()[-1]
+
+
+def edit_issue_body(repo: str, number: int, body: str) -> None:
+    result = gh(["issue", "edit", str(number), "-R", repo, "--body-file", "-"], stdin=body)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "gh issue edit failed")
 
 
 # ---- commands ----------------------------------------------------------------------------
@@ -326,75 +451,148 @@ def cmd_candidates(args: argparse.Namespace) -> int:
     return 0
 
 
+class Filer:
+    """Files or previews issues, keeping results.json current after every issue."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.repo: str = args.repo
+        self.dry_run: bool = args.dry_run
+        self.issues: list[Issue] = load_json(args.issues)
+        self.results_path = Path(args.results)
+        self.results: dict[str, str] = (json.loads(self.results_path.read_text(encoding="utf-8"))
+                                        if self.results_path.exists() else {})
+        self.tally = {"filed": 0, "appended": 0, "skipped": 0, "failed": 0}
+
+    def record(self, key: str, url: str) -> None:
+        self.results[key] = url
+        self.results_path.write_text(json.dumps(self.results, indent=1), encoding="utf-8")
+
+    def uncovered(self, claim: Claim) -> bool:
+        cid = claim["id"]
+        if cid in self.results:
+            print(f"{cid}: already filed this run as {self.results[cid]}")
+        elif coverage(claim, self.issues)[0]:
+            print(f"{cid}: skipped, {coverage(claim, self.issues)[0]} in the fresh issue list")
+        else:
+            return True
+        self.tally["skipped"] += 1
+        return False
+
+    def create(self, key: str, title: str, body: str, resolution: str) -> str:
+        labels = [ACCEPTED] + ([BLOCKED] if resolution == "blocked" else [])
+        if self.dry_run:
+            print(f"{key}: would file [{', '.join(labels)}] {title} ({len(body)} chars)")
+            self.tally["filed"] += 1
+            return ""
+        try:
+            url = create_issue(self.repo, title, body, labels)
+        except RuntimeError as err:
+            print(f"{key}: FAILED: {err}", file=sys.stderr)
+            self.tally["failed"] += 1
+            return ""
+        self.record(key, url)
+        print(f"{key}: {url}")
+        self.tally["filed"] += 1
+        return url
+
+    def file_claim(self, claim: Claim, draft: dict[str, Any]) -> None:
+        if self.uncovered(claim):
+            self.create(claim["id"], render_title(claim["id"], draft["title"]),
+                        render_body(claim, draft, self.repo), draft["resolution"])
+
+    def file_group(self, group: dict[str, Any], members: list[tuple[Claim, dict[str, Any]]]) -> None:
+        slug = group["group"]
+        members = [(c, d) for c, d in members if self.uncovered(c)]
+        if not members:
+            print(f"group {slug}: no members left to file")
+            return
+        existing = open_group_issue(slug, self.issues)
+        url = self.results.get(f"group:{slug}", "")
+        if existing is None and not url:
+            url = self.create(f"group:{slug}", str(group["title"]).strip(),
+                              render_group_body(group, members), group["resolution"])
+        else:
+            if existing is None:
+                print(f"group {slug}: filed earlier this run as {url}; rerun after refreshing "
+                      "issues.json to append", file=sys.stderr)
+                self.tally["failed"] += 1
+                return
+            url = str(existing.get("url", ""))
+            if self.dry_run:
+                print(f"group {slug}: would append {len(members)} claims to #{existing['number']}")
+            else:
+                try:
+                    body = append_to_group_body(str(existing.get("body") or ""), members)
+                    edit_issue_body(self.repo, int(existing["number"]), body)
+                    existing["body"] = body
+                except RuntimeError as err:
+                    print(f"group {slug}: FAILED to append: {err}", file=sys.stderr)
+                    self.tally["failed"] += 1
+                    return
+                print(f"group {slug}: appended {len(members)} claims to {url}")
+            self.tally["appended"] += 1
+        if url:
+            for claim, _ in members:
+                self.record(claim["id"], url)
+
+
 def cmd_file(args: argparse.Namespace) -> int:
     candidates = {c["id"]: c for c in load_json(args.candidates)}
     drafts: list[dict[str, Any]] = []
     for path in args.drafts:
         drafts += load_json(path)
-    errors = [e for e in (validate_draft(d, candidates) for d in drafts) if e]
-    seen: set[str] = set()
-    for d in drafts:
-        if d.get("claim_id") in seen:
-            errors.append(f"{d.get('claim_id')}: drafted twice")
-        seen.add(str(d.get("claim_id")))
+    errors = validate_drafts(drafts, candidates)
     if errors:
         print("drafts rejected; nothing filed:", *errors, sep="\n  ", file=sys.stderr)
         return 2
-    issues = load_json(args.issues)
-    results_path = Path(args.results)
-    results: dict[str, str] = (json.loads(results_path.read_text(encoding="utf-8"))
-                               if results_path.exists() else {})
+    filer = Filer(args)
     if not args.dry_run:
         ensure_labels(args.repo)
-    tally = {"filed": 0, "skipped": 0, "failed": 0}
     for draft in drafts:
-        cid = draft["claim_id"]
-        if cid in results:
-            print(f"{cid}: already filed this run as {results[cid]}")
-            tally["skipped"] += 1
-            continue
-        claim = candidates[cid]
-        reason, _ = coverage(claim, issues)
-        if reason:
-            print(f"{cid}: skipped, {reason} in the fresh issue list")
-            tally["skipped"] += 1
-            continue
-        title = render_title(cid, draft["title"])
-        body = render_body(claim, draft, args.repo)
-        labels = [ACCEPTED] + ([BLOCKED] if draft["resolution"] == "blocked" else [])
-        if args.dry_run:
-            print(f"{cid}: would file [{', '.join(labels)}] {title} ({len(body)} chars)")
-            tally["filed"] += 1
-            continue
-        try:
-            url = create_issue(args.repo, title, body, labels)
-        except RuntimeError as err:
-            print(f"{cid}: FAILED: {err}", file=sys.stderr)
-            tally["failed"] += 1
-            continue
-        results[cid] = url
-        results_path.write_text(json.dumps(results, indent=1), encoding="utf-8")
-        print(f"{cid}: {url}")
-        tally["filed"] += 1
+        if is_group_definition(draft):
+            members = [(candidates[d["claim_id"]], d) for d in drafts
+                       if not is_group_definition(d) and d.get("group") == draft["group"]]
+            filer.file_group(draft, members)
+        elif "group" not in draft:
+            filer.file_claim(candidates[draft["claim_id"]], draft)
+    t = filer.tally
     verb = "would file" if args.dry_run else "filed"
-    print(f"{verb} {tally['filed']}, skipped {tally['skipped']}, failed {tally['failed']}")
-    return 1 if tally["failed"] else 0
+    print(f"{verb} {t['filed']}, appended to {t['appended']} group issues, "
+          f"skipped {t['skipped']}, failed {t['failed']}")
+    return 1 if t["failed"] else 0
 
 
 def cmd_render(args: argparse.Namespace) -> int:
-    """Print one draft's title and body, to check how it will look."""
+    """Print one draft's (or one group's) title and body, to check how it will look."""
     candidates = {c["id"]: c for c in load_json(args.candidates)}
-    drafts = [d for path in args.drafts for d in load_json(path) if d.get("claim_id") == args.claim]
-    if not drafts:
+    drafts = [d for path in args.drafts for d in load_json(path)]
+    errors = validate_drafts(drafts, candidates)
+    if errors:
+        print(*errors, sep="\n", file=sys.stderr)
+        return 2
+    if args.claim.startswith("group:"):
+        slug = args.claim.split(":", 1)[1]
+        group = next((d for d in drafts if is_group_definition(d) and d["group"] == slug), None)
+        if group is None:
+            print(f"no group {slug}", file=sys.stderr)
+            return 2
+        members = [(candidates[d["claim_id"]], d) for d in drafts
+                   if not is_group_definition(d) and d.get("group") == slug]
+        print(str(group["title"]).strip())
+        print()
+        print(render_group_body(group, members))
+        return 0
+    found = [d for d in drafts if d.get("claim_id") == args.claim]
+    if not found:
         print(f"no draft for {args.claim}", file=sys.stderr)
         return 2
-    error = validate_draft(drafts[0], candidates)
-    if error:
-        print(error, file=sys.stderr)
+    if "group" in found[0]:
+        print(f"{args.claim} is filed in group {found[0]['group']}; render group:{found[0]['group']}",
+              file=sys.stderr)
         return 2
-    print(render_title(args.claim, drafts[0]["title"]))
+    print(render_title(args.claim, found[0]["title"]))
     print()
-    print(render_body(candidates[args.claim], drafts[0], args.repo))
+    print(render_body(candidates[args.claim], found[0], args.repo))
     return 0
 
 
@@ -414,7 +612,7 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--results", required=True)
     f.add_argument("--dry-run", action="store_true")
     f.set_defaults(func=cmd_file)
-    r = sub.add_parser("render", help="print one draft's title and body")
+    r = sub.add_parser("render", help="print one draft's (or group:SLUG's) title and body")
     r.add_argument("--repo", required=True)
     r.add_argument("--candidates", required=True)
     r.add_argument("--drafts", required=True, nargs="+")
