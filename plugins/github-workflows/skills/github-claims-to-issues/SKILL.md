@@ -60,6 +60,7 @@ it skipped for each of these reasons:
 | `open-issue` | An open issue names the claim id in its title or body. |
 | `awaiting-reaudit` | A closed issue names it and closed after the latest verdict: the fix landed and the claim waits for a re-audit, not a new issue. |
 | `covered-by-children` | A child claim (one `derived_from` it) also fails and gets its own issue. |
+| `stale-rollup` | A child that was failing when the parent's verdict was recorded has since been retired or become supported. The verdict is out of date: the claim needs a re-audit (claims-mcp `recheck`), not an issue. |
 
 A claim whose only issues closed **before** its latest verdict is a candidate
 again. Its record lists them in `previous_issues`, and the new issue links them.
@@ -68,7 +69,9 @@ again. Its record lists them in `previous_issues`, and the new issue links them.
 (statements of the claims it derives from), `previous_issues` and
 `suggested_fix` (the latest verdict's `Fix:` text).
 
-If there are no candidates, report the skip counts and stop.
+If there are no candidates, report the skip counts and stop. If a `stale-rollup`
+claim already has an open issue (filed before this check existed), comment on that
+issue that the claim needs a re-audit rather than a code change.
 
 ## 3. Draft one issue per candidate
 
@@ -111,15 +114,25 @@ how to rewrite an auditor's documentation-only `Fix:` line.
    drafter skipped over (the auditor says the difference is deliberate, or
    the claim contradicts a rule or another claim). Either one makes the draft
    `blocked`.
-5. Look at one rendered body:
+5. **Group drafts that share one fix.** When several drafts propose the same change
+   (for example many claims about past PR runs whose fix is "make the gate record
+   its results"), one issue per claim would make the burndown open many PRs
+   against the same files. Propose an umbrella issue to the user, with the count
+   and the shared fix. If they agree, write a group definition and point the
+   members at it, in `$W/groups.json` (format in
+   [references/groups.md](references/groups.md)). Group members leave the
+   individual flow; everything else is filed one per claim.
+6. Look at one rendered body:
    `python3 -I $S/claims_to_issues.py render --repo "$REPO" --candidates
-   "$W/candidates.json" --drafts "$W"/drafts-*.json --claim CLM-NNNN`.
+   "$W/candidates.json" --drafts "$W"/drafts-*.json --claim CLM-NNNN`
+   (or `--claim group:SLUG` for an umbrella issue).
 
 ## 5. Confirm, then file
 
 Issues are public and notify watchers. Unless the user already told you to file
 without asking, ask once. Give the repository, how many issues of each verdict
-and resolution there are, and the ids that will be `burndown-blocked`. Then file:
+and resolution there are, any umbrella issues and their member counts, and the ids
+that will be `burndown-blocked`. Then file:
 
 ```bash
 gh issue list -R "$REPO" --state all --limit 100000 \
@@ -129,6 +142,9 @@ python3 -I $S/claims_to_issues.py file --repo "$REPO" \
   --issues "$W/issues.json" --results "$W/results.json"
 ```
 
+If you wrote `$W/groups.json`, add it after the drafts in both commands
+(`--drafts "$W"/drafts-*.json "$W/groups.json"`).
+
 The script creates the `accepted` and `burndown-blocked` labels if they're
 missing. It skips any claim that the fresh issue list now covers. It records
 each issue it files in `results.json`, so a rerun after a failure never files the
@@ -136,6 +152,12 @@ same claim twice. Every issue gets `accepted`, a `blocked` draft also gets
 `burndown-blocked`, and the title starts `[CLM-NNNN]`. The body begins with
 the hidden marker `<!-- claims-to-issues: CLM-NNNN -->`, so later runs see the
 claim as covered.
+
+An umbrella issue starts with `<!-- claims-to-issues: group SLUG -->` and lists its
+members in a table, which names every claim id, so later runs see them as covered.
+If an **open** issue already carries that group marker, the script appends the new
+members to its table (`gh issue edit`) instead of filing another issue. Keep a
+group's slug the same from run to run so this works.
 
 If any issue fails to file (exit 1), read the error, fix the cause, and rerun the
 same command.
@@ -154,6 +176,8 @@ ones and their questions; and any failures. Mention that
 |---|---|
 | Copying an auditor's "Fix: reword the docs" line | Ask whether code could make the claim true; if so, that's the fix. If unsure, use `blocked`. |
 | Filing one issue for a parent claim and more for its children | The script drops parents with failing children. Don't add them back. |
+| Filing a `stale-rollup` parent | Its failing children were retired or fixed since its verdict. It needs a re-audit. |
+| Dozens of issues with the same fix | Offer one umbrella issue (step 4, item 5). |
 | Filing again for a claim whose issue closed after its verdict | That claim needs a re-audit, not an issue. |
 | Editing `claims.json` to retire or restate a claim | Out of scope. The issue's fix may say to re-audit the claim, through claims-mcp. |
 | Filing before the user has seen the counts | Confirm first, unless they already said to file. |

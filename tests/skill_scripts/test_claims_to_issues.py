@@ -108,9 +108,30 @@ class CandidateTests(unittest.TestCase):
                   claim("CLM-3"), claim("CLM-4", "supported", parents=["CLM-3"]),
                   claim("CLM-5"), claim("CLM-6", state="retired", parents=["CLM-5"])]
         candidates, skipped = cti.find_candidates({"claims": claims}, [])
-        self.assertEqual([c["id"] for c in candidates], ["CLM-2", "CLM-3", "CLM-5"])
+        self.assertEqual([c["id"] for c in candidates], ["CLM-2", "CLM-3"])
         self.assertEqual(skipped["covered-by-children"], ["CLM-1"])
+        self.assertEqual(skipped["stale-rollup"], ["CLM-5"])  # its failing child was retired
         self.assertEqual(candidates[0]["parents"], [{"id": "CLM-1", "statement": "CLM-1 statement"}])
+
+    def test_stale_rollup_when_failing_child_retired_or_supported(self) -> None:
+        before = "2026-11-01T00:00:00Z"
+        retired = claim("CLM-2", parents=["CLM-1"], at=before)
+        retired["status"] = {"state": "retired", "retired_at": "2026-11-29T00:00:00Z"}
+        fixed = claim("CLM-4", "supported", parents=["CLM-3"])
+        fixed["verdicts"][0]["verdict"] = "refuted"  # refuted before the parent's verdict
+        fixed["verdicts"][1]["recorded_at"] = "2026-11-30T00:00:00Z"
+        always_ok = claim("CLM-6", "supported", parents=["CLM-5"])
+        claims = [claim("CLM-1"), retired, claim("CLM-3"), fixed, claim("CLM-5"), always_ok]
+        candidates, skipped = cti.find_candidates({"claims": claims}, [])
+        self.assertEqual(skipped["stale-rollup"], ["CLM-1", "CLM-3"])
+        self.assertEqual([c["id"] for c in candidates], ["CLM-5"])
+
+    def test_child_failing_after_parent_verdict_is_not_stale(self) -> None:
+        later = claim("CLM-2", parents=["CLM-1"], at="2026-11-30T00:00:00Z")
+        later["status"] = {"state": "retired", "retired_at": "2026-12-01T00:00:00Z"}
+        later["verdicts"] = later["verdicts"][1:]  # no verdict before the parent's
+        candidates, _ = cti.find_candidates({"claims": [claim("CLM-1"), later]}, [])
+        self.assertEqual([c["id"] for c in candidates], ["CLM-1"])
 
     def test_record_drops_seals_and_extracts_fix(self) -> None:
         candidates, _ = cti.find_candidates({"claims": [claim("CLM-1")]}, [])
@@ -228,6 +249,79 @@ class FileTests(unittest.TestCase):
                                        results={"CLM-2": "https://github.com/o/r/issues/8"})
         self.assertEqual(code, 0)
         self.assertEqual([c for c in calls if c[:2] == ["issue", "create"]], [])
+
+
+def group(slug: str = "gate", **over: Any) -> dict[str, Any]:
+    g: dict[str, Any] = {"group": slug, "title": "gate.sh records results", "resolution": "code",
+                         "fix": "Record head, exit codes and counts.", "summary": "Shared fix."}
+    g.update(over)
+    return g
+
+
+def member(cid: str, slug: str = "gate") -> dict[str, Any]:
+    return {"claim_id": cid, "group": slug, "title": f"{cid} gap"}
+
+
+class GroupTests(FileTests):
+    def creates(self, calls: list[list[str]]) -> list[list[str]]:
+        return [c for c in calls if c[:2] == ["issue", "create"]]
+
+    def test_group_files_one_issue_and_records_members(self) -> None:
+        code, calls, out = self.run_file([group(), member("CLM-1"), member("CLM-2")], [])
+        self.assertEqual(code, 0, out)
+        creates = self.creates(calls)
+        self.assertEqual(len(creates), 1)
+        self.assertIn("gate.sh records results", creates[0])
+        self.assertIn("appended to 0 group issues", out)
+
+    def test_group_body_lists_members(self) -> None:
+        candidates, _ = cti.find_candidates({"claims": [claim("CLM-1"), claim("CLM-2")]}, [])
+        by = {c["id"]: c for c in candidates}
+        body = cti.render_group_body(group(), [(by["CLM-1"], member("CLM-1")),
+                                               (by["CLM-2"], member("CLM-2"))])
+        self.assertTrue(body.startswith("<!-- claims-to-issues: group gate -->"))
+        self.assertIn("| `CLM-1` | refuted | CLM-1 statement | CLM-1 gap |", body)
+        self.assertIn("Shared fix.", body)
+
+    def test_blocked_group_gets_label(self) -> None:
+        _, calls, _ = self.run_file([group(resolution="blocked", blocked_question="Q?"),
+                                     member("CLM-1")], [])
+        self.assertIn("burndown-blocked", self.creates(calls)[0])
+
+    def test_member_of_undefined_group_rejected(self) -> None:
+        code, calls, _ = self.run_file([member("CLM-1", "nope")], [])
+        self.assertEqual((code, calls), (2, []))
+
+    def test_bad_group_rejected(self) -> None:
+        for bad in (group("Bad Slug"), group(fix=""), group(resolution="docs")):
+            code, calls, _ = self.run_file([bad, member("CLM-1", str(bad["group"]))], [])
+            self.assertEqual((code, calls), (2, []), bad)
+        code, _, _ = self.run_file([group(), group(), member("CLM-1")], [])
+        self.assertEqual(code, 2)
+
+    def test_existing_open_group_issue_gets_appended(self) -> None:
+        existing = issue(50, "<!-- claims-to-issues: group gate -->\n\n| `CLM-9` | ... |")
+        code, calls, out = self.run_file([group(), member("CLM-1"), member("CLM-2")], [existing])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.creates(calls), [])
+        edits = [c for c in calls if c[:2] == ["issue", "edit"]]
+        self.assertEqual(len(edits), 1)
+        self.assertIn("50", edits[0])
+
+    def test_closed_group_issue_is_not_appended(self) -> None:
+        closed = issue(50, "<!-- claims-to-issues: group gate -->", "CLOSED", "2026-11-30T00:00:00Z")
+        _, calls, _ = self.run_file([group(), member("CLM-1")], [closed])
+        self.assertEqual(len(self.creates(calls)), 1)
+
+    def test_covered_members_are_left_out(self) -> None:
+        _, calls, out = self.run_file([group(), member("CLM-1"), member("CLM-2")],
+                                      [issue(7, "CLM-1"), issue(8, "CLM-2")])
+        self.assertEqual(calls[-1:], [c for c in calls if c[:2] == ["label", "create"]][-1:])
+        self.assertIn("no members left", out)
+
+    def test_mixed_individual_and_group(self) -> None:
+        _, calls, _ = self.run_file([draft("CLM-1"), group(), member("CLM-2")], [])
+        self.assertEqual(len(self.creates(calls)), 2)
 
 
 if __name__ == "__main__":
