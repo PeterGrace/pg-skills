@@ -48,8 +48,8 @@ common reason a plan's code doesn't compile.
 
 ## 3. Ask the user only the real design questions
 
-Use AskUserQuestion, four questions at most per call, each with a
-recommended option. Ask only about choices the design leaves open and the
+Use AskUserQuestion (in zidane, `ask_user`), four questions at most per
+call, each with a recommended option. Ask only about choices the design leaves open and the
 user has to make, for example:
 - a new crate versus a module;
 - how real an external dependency the tests need;

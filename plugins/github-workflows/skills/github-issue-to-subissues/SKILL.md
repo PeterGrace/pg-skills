@@ -77,7 +77,7 @@ Target 2–6 sub-issues. Fewer than 2 means the split wasn't worth it; more than
 
 ## Step 4: Enter plan mode
 
-Call `EnterPlanMode` to move into plan mode explicitly. Plan mode is the right venue because:
+Call `EnterPlanMode` to move into plan mode explicitly. In a harness without plan mode, such as zidane, draft the breakdown without filing anything and present it with `present_plan` in Step 6. Plan mode is the right venue because:
 
 - it signals that you are *proposing a breakdown*, not editing
 - it produces a structured artifact the user can accept, reject, or edit
@@ -103,7 +103,7 @@ Length target: short. The user should be able to eyeball the breakdown and say y
 
 ## Step 6: Present the plan and get acceptance
 
-Exit plan mode with `ExitPlanMode`. The user will accept, reject, or edit.
+Exit plan mode with `ExitPlanMode` (in zidane, `present_plan`). The user will accept, reject, or edit.
 
 - **Rejected / revise**: iterate. Go back to Step 4 or 5. Do not file any sub-issues from a rejected breakdown.
 - **Edited** (e.g., "merge phases 2 and 3, drop phase 5"): apply the edits and re-present — a small second round of acceptance is fine when the user explicitly changed the shape.

@@ -43,7 +43,7 @@ If the idea is genuinely ambiguous after reading the code ("add caching" — to 
 
 ## Step 3: Enter plan mode
 
-Use `ExitPlanMode`'s counterpart `EnterPlanMode` to move into plan mode explicitly. Plan mode is the right venue here because:
+Use `ExitPlanMode`'s counterpart `EnterPlanMode` to move into plan mode explicitly. In a harness without plan mode, such as zidane, draft the plan without editing anything and present it with `present_plan` in Step 5. Plan mode is the right venue here because:
 
 - it signals to the user that you are *designing*, not editing
 - it produces a structured plan artifact the user can accept or reject
@@ -66,7 +66,7 @@ Length target: enough to implement from, not a novel. Two or three screens of ma
 
 ## Step 5: Present the plan and get acceptance
 
-Exit plan mode with the structured plan via `ExitPlanMode`. The user will accept or reject.
+Exit plan mode with the structured plan via `ExitPlanMode` (in zidane, `present_plan`). The user will accept or reject.
 
 - **Rejected / revise**: iterate. Go back to Step 3 or 4 as needed. Do not file an issue from a rejected plan.
 - **Accepted**: proceed to Step 6. Acceptance of the plan is acceptance of the issue body — do not ask for a second round of confirmation before filing.

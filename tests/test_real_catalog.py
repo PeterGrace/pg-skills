@@ -10,8 +10,13 @@ import yaml
 
 CATALOG = Path(__file__).resolve().parents[1] / "catalog.yaml"
 
-# Skills that run github-issue-to-pr only through an implementer subagent.
-INDIRECT = ("github-issue-burndown", "github-epic-to-merged-prs")
+# Skills that run an issue-to-pr skill only through an implementer subagent.
+INDIRECT = (
+    ("github-workflows", "github-issue-burndown"),
+    ("github-workflows", "github-epic-to-merged-prs"),
+    ("zidane-workflows", "zidane-github-issue-burndown"),
+    ("zidane-workflows", "zidane-github-epic-to-merged-prs"),
+)
 
 
 def skill_requires(plugin: str, skill: str) -> dict[str, dict[str, Any]]:
@@ -27,8 +32,8 @@ def skill_requires(plugin: str, skill: str) -> dict[str, dict[str, Any]]:
 
 class IndirectRequirementsTest(unittest.TestCase):
     def test_skills_that_run_the_implementer_require_its_tools(self) -> None:
-        for skill in INDIRECT:
-            reqs = skill_requires("github-workflows", skill)
+        for plugin, skill in INDIRECT:
+            reqs = skill_requires(plugin, skill)
             for dep in ("just", "claims-audit"):
                 with self.subTest(skill=skill, dep=dep):
                     self.assertIn(dep, reqs)

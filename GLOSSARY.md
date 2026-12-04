@@ -42,6 +42,22 @@ to Opus only when a skill's escalation triggers fire, such as a security finding
 repeated failed review rounds. I set this to keep within my usage limits.
 **Adapt:** change the `model` the skills pass if your limits or budget differ.
 
+The `zidane-workflows` skills state the same policy by tier rather than by model, so it
+works with any provider: the **implementer tier** is a lower-cost mid-tier coding model
+(Sonnet class) and the **escalation tier** is that provider's top model (Opus class). The
+coordinator picks both ids with `model_search` and records them in its state file.
+**Adapt:** change the tier definitions if your provider's line-up differs.
+
+### zidane
+
+My terminal coding-agent harness. The `zidane-workflows` plugin ports the
+subagent-driving `github-workflows` skills to it: implementers are started with
+`spawn` and later continued with `spawn` `resume`, their standing rules live in
+`zidane-github-issue-to-pr/references/implementer-rules.md` instead of an agent file,
+and coordinators copy their scripts out with `skills_read`, because zidane's shell
+can't read the installed skill directory.
+**Adapt:** if you use Claude Code, install `github-workflows` and skip this plugin.
+
 ## Servers and tools
 
 ### The knowledge catalog (Telekin, OKF)
