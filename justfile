@@ -1,7 +1,7 @@
 # Task runner for the skills repo. Run `just` to list recipes.
 #
-# Everything runs through uv (https://docs.astral.sh/uv/), which fetches Python and the
-# tool's dependencies on demand. tools/skills.py validates the catalog and skills and
+# The Python tooling runs through uv (https://docs.astral.sh/uv/), which fetches Python
+# and the tool's dependencies on demand. tools/skills.py validates the catalog and skills and
 # generates the vendor manifests.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
@@ -11,6 +11,17 @@ skills := "uv run --quiet --script tools/skills.py"
 # List the available recipes.
 default:
     @just --list
+
+# Copy every skill directory into path/skills/.
+[no-cd]
+[positional-arguments]
+localinstall path:
+    dest="${1:?destination path must not be empty}/skills"; \
+    mkdir -p -- "$dest"; \
+    for skill in {{ quote(justfile_directory()) }}/plugins/*/skills/*; do \
+        [[ -f "$skill/SKILL.md" ]] || continue; \
+        cp -R -- "$skill" "$dest/"; \
+    done
 
 # Validate every skill against the Agent Skills spec and catalog.yaml.
 validate:
