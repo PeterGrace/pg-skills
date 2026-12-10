@@ -14,6 +14,9 @@ comments and a security section, and acknowledges a request with an 👀 reactio
 Posting `/prrb` on a PR asks her to review it again. The `github-issue-burndown`
 scripts read her reviews (`brooke-ok.sh`, `wait-brooke.sh`, `brooke-security.sh`,
 `merge-if-ready.sh`).
+On Forgejo she posts as the user whose token prrb holds, so `forgejo-epic-to-merged-prs`
+recognises her reviews by their `**Quality score:**` opening. There she reviews when a PR
+opens and again only on `/prrb` at a changed head; a push alone doesn't start a review.
 **Adapt:** put your reviewer's login in the `bot=` line of each of those scripts and your bot's
 re-trigger command in place of `/prrb`. If no bot reviews your PRs, review them
 yourself where the skills wait for Brooke. Which skills need a reviewer is on the
@@ -28,12 +31,20 @@ Me. Dated notes such as "(pgrace, 2026-11-15)" record a decision I made and when
 ### `issue-implementer`
 
 A Claude Code subagent, shipped in the `github-workflows` plugin, that implements
-one issue end to end in a git worktree (via `github-issue-to-pr` or
-`forgejo-issue-to-pr`), then answers the review. The coordinator skills
-(`github-epic-to-merged-prs`, `github-issue-burndown`, the `*-issue-to-pr` skills
-when they fan out) always start their implementers as this agent.
+one issue end to end in a git worktree (via `github-issue-to-pr`), then answers
+the review. The GitHub coordinator skills (`github-epic-to-merged-prs`,
+`github-issue-burndown`, `github-issue-to-pr` when it fans out) always start their implementers as this agent.
 **Adapt:** read its standing rules (gates, shared-machine etiquette, what it may
 never do) and change those that don't match how you work.
+
+### `forgejo-issue-implementer`
+
+The Forgejo counterpart, shipped in the `forgejo-workflows` plugin, so that plugin
+works without `github-workflows`. It runs `forgejo-issue-to-pr` and answers each
+review on its own, without asking. `forgejo-epic-to-merged-prs` and
+`forgejo-issue-to-pr` start their implementers as this agent. Its standing rules
+are a copy of `issue-implementer`'s, and a test fails if the two drift apart.
+**Adapt:** change the rules in both agents together.
 
 ### Sonnet-first, Opus to escalate
 

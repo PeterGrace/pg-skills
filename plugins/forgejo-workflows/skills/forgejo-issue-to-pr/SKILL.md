@@ -9,11 +9,11 @@ Push-through workflow: read an issue on a Forgejo instance, implement a fix, val
 
 ## Who does the work
 
-**If you are a subagent** (for example the `issue-implementer` agent), skip this section: you are the implementer, so run the steps below yourself, shell commands included.
+**If you are a subagent** (for example the `forgejo-issue-implementer` agent), skip this section: you are the implementer, so run the steps below yourself, shell commands included.
 
 **If you are the parent (top-level) session, delegate.** Don't run the steps below yourself.
 
-- **Every piece of work you spawn goes to the `issue-implementer` agent config:** `Agent` with `subagent_type: "github-workflows:issue-implementer"`. Use it for one issue or for several (one agent per issue). Never use `general-purpose`, a fork or an unnamed agent for this. The claims auditor in Step 7a is not yours to spawn: the implementer dispatches it from inside its own run.
+- **Every piece of work you spawn goes to the `forgejo-issue-implementer` agent config:** `Agent` with `subagent_type: "forgejo-workflows:forgejo-issue-implementer"`. Use it for one issue or for several (one agent per issue). Never use `general-purpose`, a fork or an unnamed agent for this. The claims auditor in Step 7a is not yours to spawn: the implementer dispatches it from inside its own run.
 - **Give it a worktree.** If this session is already in a worktree for this issue, name that path and its branch in the brief. Otherwise pass `isolation: "worktree"` so you don't have to run `git worktree add` yourself.
 - **Brief it** with the Forgejo host, the repo (`owner/name`), the issue number or URL, the worktree path and branch, and anything specific to this task that the user said. Its standing rules (gates, attribution, never merge) live in its config, so don't repeat them.
 - **Avoid shell commands in the parent whenever you can.** Let the implementer run `git` and the gates. If you need to read the issue or check the PR, use the `forgejo` MCP tools (`get_issue`, `get_pull_request`). If you need to look at code, use Read and Grep, not `cat` or `grep` in Bash. Only reach for Bash when no other tool can do the job and the work can't wait for the subagent.
@@ -204,7 +204,7 @@ The gates in Step 6 check that the code builds and its tests pass. This step che
 
 **2. Draft the PR body now**, using the Step 9 template, into a scratch file. Its statements of fact are claims the audit checks.
 
-**3. Dispatch the auditor: a fresh subagent on a different model** from yours (Agent tool with `model: "sonnet"` when you are Opus; another model family if you are already on Sonnet). If you are the `issue-implementer` agent, its auditor rule overrides this: the auditor runs on Sonnet whatever model you run on. Give it only:
+**3. Dispatch the auditor: a fresh subagent on a different model** from yours (Agent tool with `model: "sonnet"` when you are Opus; another model family if you are already on Sonnet). If you are the `forgejo-issue-implementer` agent, its auditor rule overrides this: the auditor runs on Sonnet whatever model you run on. Give it only:
 - the issue URL, title, body and any comments that change the requirements;
 - the path of the draft PR body;
 - the repo path and the commit range `<default-branch>..HEAD`;
