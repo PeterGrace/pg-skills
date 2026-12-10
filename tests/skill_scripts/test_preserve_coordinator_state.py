@@ -1,4 +1,5 @@
-"""Tests for the github-workflows PreCompact hook, run against real temporary git repos."""
+"""Tests for the PreCompact hooks of github-workflows and forgejo-workflows, run against real
+temporary git repos."""
 
 from __future__ import annotations
 
@@ -10,11 +11,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOKS = Path(__file__).resolve().parents[2] / "plugins" / "github-workflows" / "hooks"
-SCRIPT = HOOKS / "preserve-coordinator-state.sh"
+PLUGINS = Path(__file__).resolve().parents[2] / "plugins"
 
 
 class PreserveCoordinatorStateTest(unittest.TestCase):
+    """github-workflows' hook, which reads `coordinator/*.md`."""
+
+    HOOKS = PLUGINS / "github-workflows" / "hooks"
+    STATE_SUBDIR: tuple[str, ...] = ("coordinator",)
+    OTHER_SUBDIR: tuple[str, ...] = ("coordinator", "forgejo")
+
+    @property
+    def script(self) -> Path:
+        return self.HOOKS / "preserve-coordinator-state.sh"
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
@@ -33,7 +43,7 @@ class PreserveCoordinatorStateTest(unittest.TestCase):
         if path is not None:
             env["PATH"] = path
         payload = json.dumps({"hook_event_name": "PreCompact", "trigger": "auto", "cwd": str(cwd)})
-        return subprocess.run(["bash", str(SCRIPT)], input=payload, capture_output=True,
+        return subprocess.run(["bash", str(self.script)], input=payload, capture_output=True,
                               text=True, env=env, check=False,
                               cwd=process_cwd or self.elsewhere)
 
@@ -48,8 +58,8 @@ class PreserveCoordinatorStateTest(unittest.TestCase):
         return str(bin_dir)
 
     def state_dir(self) -> Path:
-        d = self.repo / ".git" / "coordinator"
-        d.mkdir(exist_ok=True)
+        d = self.repo.joinpath(".git", *self.STATE_SUBDIR)
+        d.mkdir(parents=True, exist_ok=True)
         return d
 
     def assert_silent(self, result: subprocess.CompletedProcess[str]) -> None:
@@ -58,11 +68,11 @@ class PreserveCoordinatorStateTest(unittest.TestCase):
         self.assertEqual(result.stderr, "")
 
     def test_registered_in_hooks_json(self) -> None:
-        data = json.loads((HOOKS / "hooks.json").read_text())
+        data = json.loads((self.HOOKS / "hooks.json").read_text())
         cmd = data["hooks"]["PreCompact"][0]["hooks"][0]
         self.assertEqual(cmd["type"], "command")
         self.assertEqual(cmd["command"], '"${CLAUDE_PLUGIN_ROOT}/hooks/preserve-coordinator-state.sh"')
-        self.assertTrue(os.access(SCRIPT, os.X_OK))
+        self.assertTrue(os.access(self.script, os.X_OK))
 
     def test_not_a_repo(self) -> None:
         plain = self.tmp / "plain"
@@ -92,8 +102,8 @@ class PreserveCoordinatorStateTest(unittest.TestCase):
 
     def test_registered_command_runs_under_a_path_with_spaces(self) -> None:
         root = self.tmp / "My Plugins" / "github-workflows"
-        shutil.copytree(HOOKS, root / "hooks")
-        command = json.loads((HOOKS / "hooks.json").read_text())["hooks"]["PreCompact"][0]["hooks"][0]["command"]
+        shutil.copytree(self.HOOKS, root / "hooks")
+        command = json.loads((self.HOOKS / "hooks.json").read_text())["hooks"]["PreCompact"][0]["hooks"][0]["command"]
         self.state_dir().joinpath("epic-1.md").write_text("spaced path state\n")
         payload = json.dumps({"cwd": str(self.repo)})
         result = subprocess.run(["bash", "-c", command], input=payload, capture_output=True, text=True,
@@ -154,6 +164,24 @@ class PreserveCoordinatorStateTest(unittest.TestCase):
         out = self.run_hook(self.repo)
         self.assertEqual(out.returncode, 0)
         self.assertLessEqual(len(out.stdout.encode()), 9500)
+
+
+    def test_ignores_the_other_plugins_state(self) -> None:
+        other = self.repo.joinpath(".git", *self.OTHER_SUBDIR)
+        other.mkdir(parents=True, exist_ok=True)
+        other.joinpath("epic-9.md").write_text("other plugin state\n")
+        self.state_dir().joinpath("epic-1.md").write_text("own state\n")
+        out = self.run_hook(self.repo).stdout
+        self.assertIn("own state", out)
+        self.assertNotIn("other plugin state", out)
+
+
+class ForgejoPreserveCoordinatorStateTest(PreserveCoordinatorStateTest):
+    """forgejo-workflows' hook, which reads `coordinator/forgejo/*.md`."""
+
+    HOOKS = PLUGINS / "forgejo-workflows" / "hooks"
+    STATE_SUBDIR = ("coordinator", "forgejo")
+    OTHER_SUBDIR = ("coordinator",)
 
 
 if __name__ == "__main__":

@@ -30,17 +30,17 @@ in catalog `peter-grace` on the Telekin server. Read it, and the project's own
 concept (for its reviewer, gates and quirks), before starting.
 
 **REQUIRED:**
-- **The agents run:** `forgejo-workflows:forgejo-issue-to-pr`, then the address
-  procedure in
-  [references/address-review.md](references/address-review.md).
-- **Agent definition:** the agents are `github-workflows:issue-implementer`, so the
-  `github-workflows` plugin must be installed.
+- **The agents run:** `forgejo-workflows:forgejo-issue-to-pr`, then answer each
+  review with the procedure in their own definition.
+- **Agent definition:** the agents are `forgejo-workflows:issue-implementer`,
+  shipped with this plugin.
 - **Upstream of this skill:** a checked-in plan, then
   `forgejo-workflows:forgejo-issue-to-subissues` on the epic, which needs the
   user's acceptance.
 
 Don't hand the review to `forgejo-workflows:forgejo-address-pr-review`. It stops
-to ask the user about every comment, so a background agent would hang on it.
+to ask the user about every comment, so a background agent would hang on it. The
+agent's own procedure decides each comment unattended.
 
 ## What Forgejo lacks, and what to do instead
 
@@ -117,7 +117,7 @@ is the milestone branch and `O/R` the repo.
    `git worktree add .worktrees/<repo>-<N> -b <type>-issue-<N>-<slug> origin/<M>`
    after a `git fetch`. Never reuse another agent's worktree.
 3. **Start the agent in the background** with the brief below.
-   - **Agent type:** `subagent_type: "github-workflows:issue-implementer"`. Never use
+   - **Agent type:** `subagent_type: "forgejo-workflows:issue-implementer"`. Never use
      `general-purpose`, `claude` or a fork for this.
    - **Agent id:** keep it, because the same agent must answer the review.
    - **Model:** always start on Sonnet. Leave `model` off the call; the
@@ -147,10 +147,7 @@ is the milestone branch and `O/R` the repo.
 6. **When the review lands,** check the escalation triggers first, while the PR
    is still on Sonnet (see **Escalating to Opus**). Unless one fires, message the
    same agent with SendMessage:
-   > Answer review <review id> on PR <P> with the procedure in `references/address-review.md` (paste its steps), keep the gates green, push, and report each comment's disposition and the new head SHA.
-
-   Paste the procedure's steps into the message: the agent can't read this
-   skill's files by their loaded path.
+   > Answer review <review id> on PR <P> with your **Answering a review** procedure, keep the gates green, push, and report each comment's disposition and the new head SHA.
 
    Count the address rounds per PR in the state file. When a round ends with
    every comment answered and nothing changed, there is no new head, so `/prrb`
@@ -213,7 +210,7 @@ isn't a trigger. Take that to the user.
 To escalate:
 1. Tell the Sonnet agent to stop every loop it started and report. Check that
    nothing still runs in the worktree.
-2. Start a new `github-workflows:issue-implementer` with `model: "opus"` on the
+2. Start a new `forgejo-workflows:issue-implementer` with `model: "opus"` on the
    **same** worktree, branch and PR. Its brief is the normal one, with **What to
    do** replaced by:
    - the PR and head SHA it takes over;
@@ -253,8 +250,8 @@ Every turn re-reads your whole context. Coordinator sessions have run at a
 median of 430k context tokens and taken 400-900 turns per epic.
 
 1. **State file.** Keep the run's state in
-   `$(git rev-parse --git-common-dir)/coordinator/epic-<epic>.md`, outside the
-   tree.
+   `$(git rev-parse --git-common-dir)/coordinator/forgejo/epic-<epic>.md`,
+   outside the tree.
    - **What it holds:** the milestone branch, reviewer, gates, merge method and
      merge authorization, and one line per sub-issue. Each line gives the
      status, worktree, branch, PR, agent id, model, review round, last seen
@@ -287,9 +284,9 @@ median of 430k context tokens and taken 400-900 turns per epic.
    - Read only what you need: the latest page of reviews, and only the new
      review's inline comments.
    - Batch catalog updates into one changeset per checkpoint, not one per PR.
-5. **Compaction.** The `github-workflows` plugin's `PreCompact` hook prints the
-   files under `coordinator/` into every compaction, so this skill's state file
-   survives too. For long runs, set `autoCompactWindow` to about 300000.
+5. **Compaction.** This plugin's `PreCompact` hook prints the files under
+   `coordinator/forgejo/` into every compaction, so the state file survives it.
+   Keep the file in that directory, or the hook won't find it. For long runs, set `autoCompactWindow` to about 300000.
 
 ## The agent brief
 
@@ -338,13 +335,13 @@ your context: I'll message you with the review to answer once <reviewer> has rev
 |---|---|
 | Waiting for a re-review after a push without posting `/prrb` | On Forgejo, Brooke reviews again only on `/prrb` at a changed head. Post it after every push. |
 | Matching the reviewer by login alone | On Forgejo, Brooke posts as the token's user, which may be the repo owner. Match the `**Quality score:**` marker and a review id above the last one seen. |
-| Sending an agent to `forgejo-address-pr-review` | It asks the user about each comment, and a background agent hangs. Send the steps of `references/address-review.md`. |
+| Sending an agent to `forgejo-address-pr-review` | It asks the user about each comment, and a background agent hangs. Tell it to use its own **Answering a review** procedure. |
 | Posting `/prrb` after an "explain only" round | With no new commits the head is unchanged, so prrb skips it. Treat the round as addressed. |
 | Treating "no review" as a lost webhook | Read the PR's timeline comments first. Then retry `/prrb` once, and check the review service's logs (a provider overload fails the job). |
 | Squash-merging into `<M>` or `main` | Use `merge --no-ff`: it keeps each PR's history and the claims ledger's commit anchors. |
 | Pushing a git merge with manual-merge detection off | The PR stays open and looks unmerged. Check `get_repository` first, and fall back to the user merging in the UI. |
 | Waiting for a sub-issue to auto-close | `Closes #N` doesn't fire on a non-default base. Close it with `edit_issue` after the merge. |
-| Starting the implementer as `general-purpose` (or with no `subagent_type`) | It inherits the parent's model and none of the standing rules. Always use `subagent_type: "github-workflows:issue-implementer"`. |
+| Starting the implementer as `general-purpose` (or with no `subagent_type`) | It inherits the parent's model and none of the standing rules. Always use `subagent_type: "forgejo-workflows:issue-implementer"`. |
 | A new agent addressing the review | Use the original agent, which has the context. The one exception is an escalation to Opus. |
 | Starting an implementer on Opus because the issue looks hard | Always start on Sonnet. Opus takes over only on a recorded trigger. |
 | Merging on the agent's word | Check CI, the review and the replies yourself. |

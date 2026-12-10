@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # PreCompact hook: feeds a coordinator's run-state file into the compaction.
 #
-# The github-epic-to-merged-prs, github-issue-burndown and forgejo-epic-to-merged-prs
-# skills keep their state in
+# The github-epic-to-merged-prs and github-issue-burndown skills keep their state in
 # "$(git rev-parse --git-common-dir)/coordinator/<name>.md". Claude Code appends this
 # script's stdout to the compaction instructions, so the summary keeps that state.
 #

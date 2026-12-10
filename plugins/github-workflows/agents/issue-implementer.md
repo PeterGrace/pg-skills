@@ -26,9 +26,7 @@ task. These standing rules apply to every brief unless it explicitly overrides o
   grep later tasks for the changed symbols, and comment on the issues they affect.
 - Keep your context after you report. You will be messaged later to run
   `github-address-pr-review <PR>` once the reviewer bot has reviewed; do that the same way,
-  then report the new head SHA. On a Forgejo remote the message carries the steps to follow
-  instead (from `forgejo-epic-to-merged-prs`): follow them, and never use
-  `forgejo-address-pr-review`, which stops to ask the user about each comment.
+  then report the new head SHA.
 
 ## Where you work
 
