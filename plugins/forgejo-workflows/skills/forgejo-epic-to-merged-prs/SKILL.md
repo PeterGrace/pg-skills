@@ -32,7 +32,7 @@ concept (for its reviewer, gates and quirks), before starting.
 **REQUIRED:**
 - **The agents run:** `forgejo-workflows:forgejo-issue-to-pr`, then answer each
   review with the procedure in their own definition.
-- **Agent definition:** the agents are `forgejo-workflows:issue-implementer`,
+- **Agent definition:** the agents are `forgejo-workflows:forgejo-issue-implementer`,
   shipped with this plugin.
 - **Upstream of this skill:** a checked-in plan, then
   `forgejo-workflows:forgejo-issue-to-subissues` on the epic, which needs the
@@ -117,7 +117,7 @@ is the milestone branch and `O/R` the repo.
    `git worktree add .worktrees/<repo>-<N> -b <type>-issue-<N>-<slug> origin/<M>`
    after a `git fetch`. Never reuse another agent's worktree.
 3. **Start the agent in the background** with the brief below.
-   - **Agent type:** `subagent_type: "forgejo-workflows:issue-implementer"`. Never use
+   - **Agent type:** `subagent_type: "forgejo-workflows:forgejo-issue-implementer"`. Never use
      `general-purpose`, `claude` or a fork for this.
    - **Agent id:** keep it, because the same agent must answer the review.
    - **Model:** always start on Sonnet. Leave `model` off the call; the
@@ -210,7 +210,7 @@ isn't a trigger. Take that to the user.
 To escalate:
 1. Tell the Sonnet agent to stop every loop it started and report. Check that
    nothing still runs in the worktree.
-2. Start a new `forgejo-workflows:issue-implementer` with `model: "opus"` on the
+2. Start a new `forgejo-workflows:forgejo-issue-implementer` with `model: "opus"` on the
    **same** worktree, branch and PR. Its brief is the normal one, with **What to
    do** replaced by:
    - the PR and head SHA it takes over;
@@ -290,7 +290,7 @@ median of 430k context tokens and taken 400-900 turns per epic.
 
 ## The agent brief
 
-Each agent knows only its `issue-implementer` definition and its brief. The
+Each agent knows only its `forgejo-issue-implementer` definition and its brief. The
 definition covers the standing rules, so the brief holds what's specific to this
 issue. Repeat a standing rule only to override it.
 
@@ -341,7 +341,7 @@ your context: I'll message you with the review to answer once <reviewer> has rev
 | Squash-merging into `<M>` or `main` | Use `merge --no-ff`: it keeps each PR's history and the claims ledger's commit anchors. |
 | Pushing a git merge with manual-merge detection off | The PR stays open and looks unmerged. Check `get_repository` first, and fall back to the user merging in the UI. |
 | Waiting for a sub-issue to auto-close | `Closes #N` doesn't fire on a non-default base. Close it with `edit_issue` after the merge. |
-| Starting the implementer as `general-purpose` (or with no `subagent_type`) | It inherits the parent's model and none of the standing rules. Always use `subagent_type: "forgejo-workflows:issue-implementer"`. |
+| Starting the implementer as `general-purpose` (or with no `subagent_type`) | It inherits the parent's model and none of the standing rules. Always use `subagent_type: "forgejo-workflows:forgejo-issue-implementer"`. |
 | A new agent addressing the review | Use the original agent, which has the context. The one exception is an escalation to Opus. |
 | Starting an implementer on Opus because the issue looks hard | Always start on Sonnet. Opus takes over only on a recorded trigger. |
 | Merging on the agent's word | Check CI, the review and the replies yourself. |

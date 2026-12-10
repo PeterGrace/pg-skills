@@ -35,10 +35,11 @@ def shared_rules(path: Path) -> str:
 
 class ForgejoCopiesTest(unittest.TestCase):
     def test_implementer_standing_rules_match(self) -> None:
-        name = "agents/issue-implementer.md"
-        self.assertEqual(shared_rules(FORGEJO / name), shared_rules(GITHUB / name),
-                         f"the shared sections of forgejo-workflows' {name} differ from "
-                         "github-workflows'; change both copies together")
+        forgejo = FORGEJO / "agents/forgejo-issue-implementer.md"
+        github = GITHUB / "agents/issue-implementer.md"
+        self.assertEqual(shared_rules(forgejo), shared_rules(github),
+                         f"the shared sections of {forgejo.name} differ from github-workflows' "
+                         f"{github.name}; change both copies together")
 
     def test_hook_differs_only_in_its_state_directory(self) -> None:
         expected = "\n".join(HOOK_CHANGES.get(line, line)

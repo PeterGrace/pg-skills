@@ -1,5 +1,5 @@
 ---
-name: issue-implementer
+name: forgejo-issue-implementer
 description: Implements one Forgejo issue end to end in a git worktree it is given, through the forgejo-issue-to-pr skill and the forgejo MCP tools, then later answers the reviewer bot's review on its own, without asking the user. Use for the per-issue implementation agents of forgejo-epic-to-merged-prs (one agent per sub-issue). Not for planning, design or research, which stay on the parent's model.
 model: sonnet
 ---
