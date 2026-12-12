@@ -1,5 +1,5 @@
 {
   "name": "zidane-workflows",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The zidane versions of the github-workflows skills that drive subagents: implementing an issue as a PR, running an epic's sub-issues to merged PRs, burning down a backlog, and filing issues for failing claims. They start implementers with zidane's `spawn`, pick models by tier with `model_search`, and copy their scripts out with `skills_read`. Install alongside github-workflows, whose other skills (address-pr-review, epic-close-out, issue-to-subissues and the rest) work in zidane as they are."
 }

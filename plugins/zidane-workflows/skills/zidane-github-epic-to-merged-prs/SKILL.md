@@ -40,8 +40,19 @@ in catalog `peter-grace` on the Telekin server (reach it with `tool_search`, the
    A standing merge authorization covers sub-issue PRs into the milestone
    branch. The final merge into `main` needs the user's go-ahead at that time,
    unless they've said explicitly that the standing authorization covers it.
-4. **The gates.** Find the project's lint and test commands in its justfile,
-   Makefile or CLAUDE.md. Every agent must pass them before it pushes.
+4. **The gates.** Find the project's gates in its justfile, Makefile,
+   AGENTS.md, CLAUDE.md or CI, and split them in two:
+   - **Fast gates:** formatting, lint and static checks (clippy, policy
+     lints), and the tests narrowed to the code that changed. Every agent
+     runs these before each push.
+   - **Heavy gates:** the full test suite, end-to-end or scenario tests, and
+     the release build. They run once per PR, on the head the reviewer has
+     nothing left to flag. Never on an intermediate head: a review answers
+     within about a minute, so a heavy run on a head that the review sends
+     back is wasted.
+
+   A repository's own rules win where they are stricter. If its AGENTS.md or
+   your brief requires every gate before every push, keep that rule.
 5. **The milestone branch.** Name it `milestone/<epic>-<slug>`. If the epic
    or the catalog already names one, reuse it. Otherwise cut it from
    `origin/main` after the plan PR has merged, and push it:
@@ -147,7 +158,7 @@ Repeat until every sub-issue is merged into the milestone branch. Below,
 5. **If no review arrives,** first read the reviewer's *issue comments* on the
    PR. Bots often explain a skip there, for example "out of date with main".
    - If the branch is stale, resume the PR's implementer to `git merge origin/<M>`
-     (never rebase or force-push), re-run the gates and push.
+     (never rebase or force-push), re-run the fast gates and push.
    - If the bot has a re-trigger command, use it. Brooke's is `/prrb`, when
      there's no eyes reaction after about 60 s.
 6. **When the review lands,** check the escalation triggers first, while
@@ -155,23 +166,39 @@ Repeat until every sub-issue is merged into the milestone branch. Below,
    tier**). For a Brooke review, run
    `$S/brooke-security.sh O/R P`.
    Unless a trigger fires, resume the same implementer with this `task`:
-   "Run `github-address-pr-review <P>` in your worktree, keep the gates green,
-   push, and report each comment's disposition and the new head SHA."
-   Count the address rounds per PR in the state file.
-7. **Before merging, check the conditions yourself:**
+   "Run `github-address-pr-review <P>` in your worktree, run only the fast
+   gates, push, request the re-review, and report each comment's disposition
+   and the new head SHA. Don't run the heavy gates."
+   Count the address rounds per PR in the state file. Repeat until the
+   reviewer has nothing left to flag.
+7. **When the reviewer is clean, run the heavy gates once.** Resume the
+   same implementer with this `task`: "The review of `<head SHA>` is clean. Run the heavy gates on
+   this head (<the project's list>), update the PR body's Validation section
+   with the gates that ran and the head, and report the results." Before
+   this the Validation section says the heavy gates are pending.
+   - If a heavy gate fails, the agent fixes it, runs the fast gates, pushes
+     and requests one more review of the fixed head. When that review is
+     clean, the heavy gates run again on the final head.
+   - A catch-up merge of `origin/<M>` after the heavy gates ran makes a new
+     head: the heavy gates run again on it.
+8. **Before merging, check the conditions yourself.** **Hard rule: nothing
+   merges unless every gate, fast and heavy, passed on the exact head being
+   merged.** Read the Validation section and compare the head it names with
+   `gh pr view P --json headRefOid`. Then check:
    - the PR's base is `<M>` (`gh pr view P --json baseRefName`), not `main`;
+   - every gate passed on the current head, as above;
    - CI is green on the *new* head: `gh pr checks P`;
-   - the review exists;
+   - the review exists, and it is the review of the current head;
    - replies were posted;
    - `mergeStateStatus` is clean.
 
    If all hold, run `gh pr merge P --merge`, or use the strategy the repo's
    history uses.
-8. **Close the sub-issue yourself.** `Closes #N` only fires on a merge into
+9. **Close the sub-issue yourself.** `Closes #N` only fires on a merge into
    the default branch, so run
    `gh issue close N --reason completed --comment "Merged into <M> by #P; reaches main with the milestone merge."`
    The blocked-by edges count it as done from then on.
-9. **Clean up.** First delete the worktree's build output. Then remove the
+10. **Clean up.** First delete the worktree's build output. Then remove the
    worktree, delete the local branch and fetch. Re-check which issues are now
    unblocked.
    - If the repo ships its own script for this, use it, after checking the
@@ -239,7 +266,9 @@ git worktree add .worktrees/<repo>-sync-<date> -b sync-main-into-<M>-<date> orig
 git -C .worktrees/<repo>-sync-<date> merge origin/main   # never rebase
 ```
 Push it and open a PR into `<M>`. If the merge was clean, merge the PR once CI
-is green, without a review: its code was already reviewed on `main`. If you
+is green, without a review: its code was already reviewed on `main`. The hard
+rule from step 8 still holds: every gate, fast and heavy, must have passed on
+the sync PR's head. If you
 had to resolve conflicts, request a review as for any PR. Then have the
 implementers of open PRs merge `origin/<M>`.
 
@@ -308,10 +337,19 @@ That base includes: <merged sibling issues>. Use absolute paths; don't cd to the
 <other open PRs and the files they touch>
 
 ## Gates
-<lint and test commands> must be green before you push.
+Fast gates, before every push: <format, lint and static-check commands, and
+the command that narrows the tests to what you changed>. Don't run the heavy
+gates (<full test suite, end-to-end or scenario tests, release build>) before
+a push or a re-review. I'll resume you when the reviewer has nothing left to
+flag; run the heavy gates once then, on that head, and record the head in the
+PR's Validation section. If one fails: fix it, run the fast gates, push, and
+wait for one more review before running the heavy gates again. Nothing merges
+unless every gate passed on the exact head being merged.
+<If the repo's own rules require every gate before every push, say so here
+and they win.>
 
 ## When done
-<commit trailer and PR attribution lines>. Report the PR URL, gate results with
+<commit trailer and PR attribution lines>. Report the PR URL, gate results (fast gates now, heavy gates pending) with
 test counts from YOUR log, and plan divergences. I'll resume you to run
 `github-address-pr-review` once <reviewer> has reviewed.
 ```
@@ -340,13 +378,15 @@ the project and name that absolute path.
 | Starting the implementer with no `model`, or as `Explore` or `Plan` | No `model` inherits the parent's model (the expensive one) and `Explore`/`Plan` are not implementers. Always `spawn` with no `subagent_type` and `model:` the implementer tier, and open the task with the `zidane-github-issue-to-pr` instruction. |
 | A new agent addressing the review | Resume the original implementer (`resume: "<child label>"`), which has the context. The one exception is an escalation, whose new implementer takes over for every later round. |
 | Starting an implementer on the escalation tier because the sub-issue touches locks, migrations or security | Always start on the implementer tier. The escalation tier only takes over on a recorded trigger (security block, two rounds, two CI failures). |
-| Merging on the agent's word | Check CI, the review and the replies yourself. |
+| Merging on the agent's word | Check CI, the review, the replies and the head the gates ran on yourself. |
+| Running the full suite or release build on every pushed head | Fast gates per push. Heavy gates once, on the head the review clears (step 7). |
+| Merging a head the heavy gates did not run on (a catch-up merge or a `chore: fmt` after they passed) | Every gate must pass on the exact head being merged. Run the heavy gates again on the new head. |
 | Merging without explicit authorization | Stop at "ready to merge" and report. |
 | Starting a blocked issue, or two issues that edit the same files | Respect the blocked-by edges. Serialize file overlaps. |
 | A sub-issue PR opened against `main` | Check `baseRefName` before merging. Retarget with `gh pr edit P --base <M>`, then have the implementer merge `origin/<M>`. |
 | Waiting for a sub-issue to auto-close | `Closes #N` doesn't fire on a non-default base. Close it yourself after the merge. |
 | Letting `main` drift from `<M>` for the whole milestone | Sync each hotfix into `<M>` through a sync PR, so the final merge holds no surprises. |
-| `git worktree remove` without `cargo clean` first | The worktree's build directory under `~/.cache/cargo-build/` is left behind, 30-47 GiB per agent worktree. Clean first (step 9). To clean up after the fact, re-create the worktree at the same path, run `cargo clean` there, and remove it again. The build directory's hash depends only on the path. |
+| `git worktree remove` without `cargo clean` first | The worktree's build directory under `~/.cache/cargo-build/` is left behind, 30-47 GiB per agent worktree. Clean first (step 10). To clean up after the fact, re-create the worktree at the same path, run `cargo clean` there, and remove it again. The build directory's hash depends only on the path. |
 | Writing "closes #N" or "doesn't close #N" in the milestone PR body | Any closing keyword before an issue number closes it on merge, negated or not, so the epic closes before the final audit. Leave the keywords out: "The epic stays open until the post-merge audit." |
 | Squash-merging the final PR | Use a merge commit: it keeps each PR's history and the claims ledger's commit anchors. |
 
@@ -354,7 +394,7 @@ the project and name that absolute path.
 
 After the last sub-issue merges into `<M>`:
 1. Remove any worktrees that are left, sync and audit worktrees included,
-   running `cargo clean` in each first (step 9). Sync `main` into `<M>` one last time
+   running `cargo clean` in each first (step 10). Sync `main` into `<M>` one last time
    (as above) if it has moved.
 2. **REQUIRED: invoke `github-epic-close-out <epic> --branch <M>`.** In
    pre-merge mode it audits every sub-issue, PR, plan task and design
@@ -370,9 +410,11 @@ After the last sub-issue merges into `<M>`:
    merges into `main`, and negation doesn't stop it: "doesn't close #3" still closes
    #3 (PR #25 closed epic #3 before the final audit ran). Write "The epic stays open
    until the post-merge audit" and refer to issues as "epic #3" or "sub-issue #12".
-4. **The final merge.** Ask the user for the go-ahead (unless the standing
-   authorization explicitly covers it), then run `gh pr merge <P> --merge`.
-   Never squash or rebase this one.
+4. **The final merge.** **Hard rule: nothing merges unless every gate, fast
+   and heavy, passed on the exact head being merged.** Check that, then ask
+   the user for the go-ahead (unless the standing authorization explicitly
+   covers it), then run `gh pr merge <P> --merge`. Never squash or rebase
+   this one.
 5. **Re-run `github-epic-close-out <epic>`** against `main`: it confirms the
    merge commit is on `main` and CI on `main` is green, then closes the epic.
    Don't close the epic yourself. Then delete `<M>`

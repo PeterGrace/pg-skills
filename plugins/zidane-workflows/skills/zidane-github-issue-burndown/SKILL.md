@@ -74,8 +74,16 @@ never a foreground sleep.
 3. **Brooke reviews this repo.** Check that `brooke-reviews[bot]` reviewed a
    recent PR (`gh api repos/O/R/pulls/<recent>/reviews --jq '.[].user.login'`).
    If she doesn't, stop and ask the user. Merging unreviewed isn't the deal.
-4. **Gates and merge strategy.** Find lint and test commands (justfile,
-   Makefile, CLAUDE.md) for the brief. Use the merge strategy the repo's
+4. **Gates and merge strategy.** Find the project's gates (justfile,
+   Makefile, AGENTS.md, CLAUDE.md, CI) for the brief, and split them in two.
+   The **fast gates** are formatting, lint and static checks, and the tests
+   narrowed to the code that changed: the agent runs them before every push.
+   The **heavy gates** are the full test suite, end-to-end or scenario tests
+   and the release build: the agent runs them once, on the head Brooke has
+   nothing left to flag (step 6a). She answers within about a minute, so a
+   heavy run on a head she sends back is wasted. A repository's own rules win
+   where they are stricter: if its AGENTS.md requires every gate before every
+   push, keep that rule. Use the merge strategy the repo's
    history uses (`--merge` by default).
    - **CI on PRs?** Run `gh pr checks` on two recent merged PRs. If none had
      checks (e.g. okf_mcp: its workflows only build images), the local gates
@@ -113,7 +121,9 @@ digraph burndown {
   "wait-brooke.sh" -> "Stuck" [label="NO_REVIEW"];
   "wait-brooke.sh" -> "brooke-ok.sh" [label="REVIEWED"];
   "wait-brooke.sh" -> "Next issue design-only" [label="PR in review", style=dashed];
-  "brooke-ok.sh" -> "merge-if-ready.sh" [label="OK"];
+  "brooke-ok.sh" -> "Heavy gates once" [label="OK"];
+  "Heavy gates once" -> "merge-if-ready.sh" [label="pass"];
+  "Heavy gates once" -> "Agent addresses review" [label="fail: fix, fast gates, push"];
   "brooke-ok.sh" -> "Escalation tier takes over" [label="NOT_OK on implementer tier: security ESCALATE, or round 3"];
   "Escalation tier takes over" -> "wait-brooke.sh --request" [label="pushed"];
   "brooke-ok.sh" -> "Stuck" [label="NOT_OK on escalation tier, would be round 5"];
@@ -172,7 +182,8 @@ Keep a per-issue record in your own notes: issue, PR, child label, `round`
    is the default branch and the body has `Closes #N`. Then run
    `$S/wait-brooke.sh O/R P` in the background.
    - `STALE`: `resume` the agent to `git merge origin/<default>` (never rebase)
-     and push, then wait again. No gate re-run for a catch-up merge alone.
+     and push, then wait again. No gate run for a catch-up merge alone: the
+     heavy gates in step 6a cover the final head.
    - `NO_REVIEW`: Brooke ignored three `/prrb`s. Read her issue comments on
      the PR for the reason. If there's no fix you can make, go to **Stuck**.
    - `ERROR cannot tell whether <sha> is behind its base`: three compare-API
@@ -206,7 +217,7 @@ Keep a per-issue record in your own notes: issue, PR, child label, `round`
      higher-priority issue (accepted meanwhile), take that one next and keep
      the design-only agent waiting until its turn.
 5. **Brooke reviewed: is she OK?** Run `$S/brooke-ok.sh O/R P`.
-   - `OK`: go to step 7.
+   - `OK`: go to step 6a.
    - `NOT_OK`: round = round + 1. While the PR is still on the implementer tier, run
      `$S/brooke-security.sh O/R P` first. `ESCALATE` (score under 80 with a
      `**Blocking:**` item in her Security section) means escalate to the
@@ -222,11 +233,12 @@ Keep a per-issue record in your own notes: issue, PR, child label, `round`
 6. **Address, then ask for a re-review.** `spawn` with `resume: "<child label>"`
    and this `task`:
    "Run `github-address-pr-review <P>` in your worktree. Reply **in every
-   review thread**, not in one top-level comment. Keep the gates green and
-   push. One green full test run on the new head is enough: a round that
-   changes only tests needs the narrowed tests plus one full run, and a round
-   that changes only the PR description or the claims ledger needs none. Report each comment's disposition, any follow-up issues you
-   recommend, the new head SHA, and whether any code changed."
+   review thread**, not in one top-level comment. Run only the fast gates
+   (format, lint and static checks, and the tests narrowed to what you
+   changed), then push. Don't run the heavy gates: I'll tell you when Brooke
+   is clean. A round that changes only the PR description or the claims
+   ledger needs no gates. Report each comment's disposition, any follow-up
+   issues you recommend, the new head SHA, and whether any code changed."
    - **No code changed** (every comment explained or ignored, same head):
      Brooke can't re-review an unchanged head, and you and she disagree.
      Go to **Stuck** with her points and the agent's replies. Don't merge
@@ -242,7 +254,24 @@ Keep a per-issue record in your own notes: issue, PR, child label, `round`
      background), then `$S/wait-brooke.sh O/R P --request`. Brooke doesn't
      re-review on push; the `--request` posts `/prrb`. Handle `STALE` and
      `NO_REVIEW` as in step 4; on `REVIEWED`, back to step 5.
-7. **Merge.** `$S/merge-if-ready.sh O/R P --merge`. If it refuses:
+6a. **Brooke is clean: run the heavy gates once.** `spawn` with `resume: "<child label>"`
+   and this `task`: "Brooke has nothing left to flag on `<head SHA>`. Run the heavy
+   gates on this head (<the project's list>). If the head moved since the
+   fast gates last ran, run those too. Update the PR body's Validation
+   section with the gates that ran and the head, and report the results."
+   Until now that section says the heavy gates are pending.
+   - **All pass:** go to step 7.
+   - **One fails:** the agent fixes it, runs the fast gates, pushes, and you
+     go to step 6's last bullet for one more review of the fixed head
+     (`round` counts it, like a CI-fix attempt). When Brooke is clean again,
+     the heavy gates run again on the final head.
+   - Repo rules that require every gate before every push: the agent has run
+     them all already, so this step only confirms the results on the final
+     head.
+7. **Merge.** **Hard rule: nothing merges unless every gate, fast and heavy,
+   passed on the exact head being merged.** Compare the head named in the
+   Validation section with `gh pr view P --json headRefOid`; if they differ,
+   go back to step 6a. Then `$S/merge-if-ready.sh O/R P --merge`. If it refuses:
    - CI pending: wait for it and retry.
    - CI failing or cancelled: read the failing job's log
      (`gh run view <run> --log-failed | tail -80`). If it's a flake (a test
@@ -250,8 +279,9 @@ Keep a per-issue record in your own notes: issue, PR, child label, `round`
      cancelled), re-run it once (`gh run rerun <run> --failed`). A re-run
      keeps the head, so it needs no re-review and isn't a fix attempt.
      Otherwise, or if the re-run fails too, send the agent the log tail to
-     fix and push. Count it as a CI-fix attempt; Brooke then needs a
-     re-review of that head (step 6's last bullet). Two failed fix attempts
+     fix, run the fast gates and push. Count it as a CI-fix attempt; Brooke
+     then needs a re-review of that head (step 6's last bullet), and the
+     heavy gates run again on it (step 6a). Two failed fix attempts
      on the implementer tier means escalate, with the count reset. Two more on
      the escalation tier means **Stuck**.
    - Stale head SHA: wait a minute or have the agent push an empty commit.
@@ -313,8 +343,8 @@ Takeover brief: the normal brief, with **What to do** replaced by:
 You are taking over PR #<P> for issue #<N> from an implementer-tier model, because <trigger: evidence>.
 The worktree and branch already hold its work at <head sha>; build on it, don't start over.
 History: <rounds so far, CI-fix attempts, and Brooke's unresolved points from the latest review>.
-Run `github-address-pr-review <P>` in your worktree. Reply in every review thread, keep the gates
-green and push. Report each comment's disposition, any follow-up issues you recommend, the new
+Run `github-address-pr-review <P>` in your worktree. Reply in every review thread, run only the
+fast gates and push. Report each comment's disposition, any follow-up issues you recommend, the new
 head SHA, and whether any code changed.
 ```
 
@@ -412,10 +442,18 @@ after that, or needs more than one PR, stop before coding and say exactly what n
 <known flakes, conventions, decisions from the issue thread or catalog>
 
 ## Gates
-<lint and test commands> must be green on the exact head you push. Re-run them after any
-later commit, even a comment-only one, and don't amend a gated commit.
-One green full test run on the pushed head is enough; don't repeat a green run to collect
-evidence unless this brief asks. If the test runner retries failures (nextest `retries`),
+Fast gates, on the exact head you push: <format, lint and static-check commands, and the command
+that narrows the tests to what you changed>. Re-run them after any later commit, even a
+comment-only one, and don't amend a gated commit.
+Don't run the heavy gates (<full test suite, end-to-end or scenario tests, release build>) before
+a push or a re-review. Brooke answers within about a minute, and her review may send the head
+back. I'll resume you when she has nothing left to flag. Then run the heavy gates once on that
+head, record the gates and the head in the PR's Validation section, and report. If one fails: fix
+it, run the fast gates, push, and wait for one more review before running the heavy gates again.
+Until then the Validation section says the heavy gates are pending.
+Nothing merges unless every gate, fast and heavy, passed on the exact head being merged.
+<If the repo's own rules require every gate before every push, say so here: they win.>
+If the test runner retries failures (nextest `retries`),
 a test that passed on its second try is FLAKY, not clean: list every FLAKY line in your
 report, and investigate one that has no open issue as a race your change may have added.
 Wait for a long gate with one bounded wait; never hand back while your own gate runs.
@@ -433,14 +471,14 @@ Wait for a long gate with one bounded wait; never hand back while your own gate 
 Another PR is in review. Until I resume you with "go": read, design, and draft code and tests in
 your worktree, but run no gates, builds, tests or containers, don't push, and don't open a
 PR. Finish with ONE hand-back as your report (approach, files, tests, open questions).
-On "go", merge origin/<default> first, then implement and gate as usual.
+On "go", merge origin/<default> first, then implement and run the fast gates as usual.
 
 ## When done
 Before review, settle every risk you name: if your report or PR names a residual risk, a
 gap, an untested case or a claim stronger than its evidence, fix it in this PR or say in
 the PR body why it is out of scope (and list it as a candidate follow-up). The reviewer
 reliably flags a named risk left open.
-Don't merge and don't post /prrb. Report the PR URL, gate results with test counts from
+Don't merge and don't post /prrb. Report the PR URL, fast-gate results (heavy gates pending) with test counts from
 YOUR log, and any out-of-scope problems you found (as candidate follow-up issues, with
 file:line). Keep your context: I'll resume you each time Brooke reviews.
 ```
@@ -452,7 +490,9 @@ file:line). Keep your context: I'll resume you each time Brooke reviews.
 | Starting issue #2's gates or builds while #1's PR is still open | Only design-only overlap (step 4a). The next agent builds only after "go", which follows merge or Stuck. |
 | Two design-only agents at once | One. A second waits for the next PR to enter review. |
 | Sending "go" without merging the base first | The design was made before the previous PR merged. "go" always says merge `origin/<default>` first. |
-| Asking for repeated full test runs as evidence | One green run on the pushed head. Flakes retry inside the run where the runner supports it. |
+| Running the full suite or release build on every pushed head | Fast gates per push. Heavy gates once, on the head Brooke clears (step 6a). Flakes retry inside the run where the runner supports it. |
+| Asking for repeated full test runs as evidence | One green heavy run on the final head. |
+| Merging a head the heavy gates didn't run on (a catch-up merge or fix after they passed) | Every gate must pass on the exact head being merged. Run them again on the new head. |
 | Treating one answered round as "Brooke is OK" | Only `brooke-ok.sh` on the **current head** counts. Pushed fixes need `/prrb` and a fresh review. |
 | Reading `mergeStateStatus: CLEAN` as "up to date" | Without a require-up-to-date rule, GitHub shows a stale PR as `CLEAN`, and Brooke still refuses it ("out of date with `main`"). `wait-brooke.sh` checks `compare/<base>...<head>` `behind_by`. When other sessions merge into `main`, expect `STALE`. |
 | Counting a review of an older commit | Both scripts match `commit_id` to the head. Don't eyeball the review list. |
