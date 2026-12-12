@@ -1,6 +1,6 @@
 ---
 name: forgejo-issue-to-pr
-description: "End-to-end workflow that turns a Forgejo issue into a pull request using the `forgejo` MCP server (raohwork/forgejo-mcp). Reads the target issue, creates a feature branch, implements a fix, runs `just fmt`, `cargo clippy`, and `just test` to validate, has a fresh subagent on a different model audit the change's claims with claims-mcp (updating the repo's `claims.json` ledger when it has one), commits and pushes, opens a PR, and links the PR back to the issue as a comment. Use this skill whenever the user asks Claude to \"fix issue N\", \"work on issue N\", \"look at issue N and open a PR\", \"take a look at <forgejo-issue-url>\", \"implement the fix for that issue\", or any similar phrasing that implies turning a Forgejo issue into a ready-for-review PR. This is a push-through workflow — do not stop for confirmation between steps unless validation fails or the issue is genuinely ambiguous."
+description: "End-to-end workflow that turns a Forgejo issue into a pull request using the `forgejo` MCP server (raohwork/forgejo-mcp). Reads the target issue, creates a feature branch, implements a fix, runs the fast gates (`just fmt`, `cargo clippy`, and tests narrowed to the change) to validate, has a fresh subagent on a different model audit the change's claims with claims-mcp (updating the repo's `claims.json` ledger when it has one), commits and pushes, opens a PR, and links the PR back to the issue as a comment. Use this skill whenever the user asks Claude to \"fix issue N\", \"work on issue N\", \"look at issue N and open a PR\", \"take a look at <forgejo-issue-url>\", \"implement the fix for that issue\", or any similar phrasing that implies turning a Forgejo issue into a ready-for-review PR. This is a push-through workflow — do not stop for confirmation between steps unless validation fails or the issue is genuinely ambiguous."
 ---
 
 # Forgejo Issue → PR
@@ -85,26 +85,36 @@ If the branch already exists locally, append `-v2` (or higher) rather than clobb
 
 Make the code changes. Keep edits scoped to what the issue asks for — this is not the time for drive-by refactors unless they are strictly needed for the fix.
 
-## Step 6: Validate (mandatory)
+## Step 6: Validate with the fast gates (mandatory)
 
-Run these three commands, in order, from the repo root. **All three must pass before you push.** If any fails, fix it and re-run the full sequence from the top — don't just re-run the one that failed, since formatting or clippy fixes can affect tests and vice versa.
+Gates come in two kinds. Run only the **fast gates** before the first push:
+
+- **Fast gates:** formatting, lint and static checks (clippy, policy lints), and the tests narrowed to the code you changed.
+- **Heavy gates:** the full test suite, end-to-end or scenario tests, and the release build. They run once, on the head the reviewer has nothing left to flag. They do not run before this push. `forgejo-address-pr-review` covers them.
+
+A reviewer answers within about a minute, so most heavy-gate runs on an early head are spent on a head the review sends back.
+
+Run these from the repo root, in order. **All of them must pass before you push.** If one fails, fix it and re-run the whole sequence from the top, since formatting or clippy fixes can affect tests.
 
 ```bash
 just fmt
 cargo clippy --all-targets -- -D warnings
-just test
+cargo test <module-or-test-name>   # only the code you changed
 ```
 
 Notes:
+- For the narrowed tests, use the project's own recipe when it has one (for example `just test-cached <filter>`), else `cargo test <filter>`. Cover every module and test file the diff touches.
+- Find the project's full gate list in its justfile, AGENTS.md or CI. Whatever it marks as slow is a heavy gate.
 - `-D warnings` on clippy treats warnings as errors. If that turns out to be too strict for this project, drop `-- -D warnings` and just run `cargo clippy --all-targets`, but surface any warnings you see in the PR summary.
-- If the project has no `Cargo.toml`, skip `cargo clippy` and note it in the summary. `just fmt` and `just test` still run.
-- If the project has no `justfile`, or the `fmt` / `test` recipes don't exist in it, **stop and tell the user** — this skill assumes that toolchain is present, and substituting silently is worse than asking.
+- If the project has no `Cargo.toml`, skip `cargo clippy` and note it in the summary. `just fmt` and the narrowed tests still run.
+- If the project has no `justfile`, or the `fmt` / `test` recipes don't exist in it, **stop and tell the user**. This skill assumes that toolchain is present, and substituting silently is worse than asking.
+- **A repository's own rules win where they are stricter.** If its AGENTS.md or your brief requires every gate before every push, follow that and run the heavy gates now.
 
-If validation keeps failing after a few honest attempts, **do not push broken code.** Commit what you have on the branch locally, then stop and summarize for the user what's stuck — they can decide whether to push a draft/WIP PR manually or hand the work back.
+If validation keeps failing after a few honest attempts, **do not push broken code.** Commit what you have on the branch locally, then stop and summarize for the user what's stuck. They can decide whether to push a draft/WIP PR manually or hand the work back.
 
 ### Also: exercise the artifact you just added
 
-The three commands above are the *workspace* gate — they check that Rust code still compiles, lints, and tests. They do **not** validate the specific thing this PR delivers.
+The commands above are the *workspace* gates. They check that Rust code still compiles, lints, and passes the tests you narrowed to. They do **not** validate the specific thing this PR delivers.
 
 If your change adds or modifies a runnable artifact, run it. **Probe for the tools first** (e.g. `which docker`, `docker version`, `which helm`) before assuming they're absent — "deferred to a manual test plan" is the wrong default when the tool is one shell command away.
 
@@ -214,7 +224,7 @@ The gates in Step 6 check that the code builds and its tests pass. This step che
 Do **not** give it your plan, reasoning or summary of what you did. That is the producer's account, and the audit must not rest on it.
 
 **4. Act on the verdicts.**
-- **Refuted and ours.** These are claims from the issue or the PR body, or existing claims whose anchors this diff changed. Fix them. Fix the code, then go back through Step 6 and commit. If what was wrong is a statement in the PR body, correct the draft instead. Then send the same auditor (SendMessage resumes a finished subagent) the new commit range and the list of claims to re-audit; if it can't be resumed, start a fresh auditor on the same model with the previous hand-back. Repeat until no "ours" claim is refuted. If you can't get there after a few honest attempts, treat it like a validation failure: don't push, and report to the user.
+- **Refuted and ours.** These are claims from the issue or the PR body, or existing claims whose anchors this diff changed. Fix them. Fix the code, then go back through Step 6 (fast gates) and commit. If what was wrong is a statement in the PR body, correct the draft instead. Then send the same auditor (SendMessage resumes a finished subagent) the new commit range and the list of claims to re-audit; if it can't be resumed, start a fresh auditor on the same model with the previous hand-back. Repeat until no "ours" claim is refuted. If you can't get there after a few honest attempts, treat it like a validation failure: don't push, and report to the user.
 - **Refuted and elsewhere.** These are problems in code this PR didn't touch. They stay recorded as refuted with their `Fix:` step and don't block the PR. List them in the PR body as pre-existing.
 - **`not_enough_info`.** These never block. List each with what would decide it.
 - **`pr-narrative` claims must not stay open.** Once the PR merges, nothing can make them true, and `github-claims-to-issues` only lists them for retirement. Before the PR opens, each must be `supported`. Otherwise, attach the evidence that decides it (a log, the record of the run) and re-audit, or remove the statement from the draft body and have the auditor retire the claim (ledger mode), with the reason "statement removed from the PR body".
@@ -270,9 +280,12 @@ Fall back to `main`, then `master`, if that command fails. The issue response fr
 - <bullet per meaningful change>
 
 ## Validation
+Fast gates, on head `<short-sha>`:
 - `just fmt` ✅
 - `cargo clippy` ✅
-- `just test` ✅
+- `cargo test <filter>` ✅ (narrowed to the changed code)
+
+Heavy gates (full test suite, end-to-end or scenario tests, release build): pending. They run once, on the head the review clears, and this section is updated then with the gates that ran and the head they ran on.
 
 ## Claims
 <From Step 7a. A table of every claim the audit checked: the issue's
@@ -330,7 +343,7 @@ The PR URL usually comes back in the response from `create_pull_request`. If not
 End with a short summary:
 - branch name
 - PR number and URL
-- which validation steps passed
+- which fast gates passed, and that the heavy gates are pending until the review clears
 - the claims audit: mode, counts by verdict, any refuted "elsewhere" claims, and whether the ledger was committed
 - anything surprising encountered along the way
 
@@ -345,4 +358,4 @@ Keep it tight. The links are the point.
 - **The claims MCP server is not connected, or predates `catalog`** (ledger mode only; table-only mode needs no server): stop before Step 8 and ask the user to connect or upgrade it (restart the session, or `/mcp` reconnect). If the user says to go on without it, skip the ledger, say so in the PR body's Claims section and in your report, and don't claim an audit that didn't run.
 - **Pushing more commits after the audit** (review fixes, a merge of main): anchors stay pinned to the commits they were recorded on. Re-run Step 7a for the claims the new commits affect (`recheck` lists them), and re-check that main's ledger hasn't moved before pushing.
 - **Remote is a fork**: `git remote get-url origin` gives the fork, but the issue probably lives on upstream. Check `git remote -v` for an `upstream` remote; if present, use that for the forgejo MCP calls and push the branch to `origin`. The PR `head` field will need the `<your-user>:<branch>` form.
-- **Non-Rust project**: skip `cargo clippy`, keep the `just` commands. If `just` isn't set up either, stop and ask.
+- **Non-Rust project**: skip `cargo clippy`, keep the `just` commands (fast gates). If `just` isn't set up either, stop and ask.

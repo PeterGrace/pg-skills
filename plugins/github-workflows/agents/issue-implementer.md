@@ -38,13 +38,26 @@ task. These standing rules apply to every brief unless it explicitly overrides o
 - Never rebase and never force-push. When the base branch has moved, `git merge origin/<base>`
   and keep both sides of any conflict unless the brief says otherwise.
 - After a merge whose only purpose is to catch a stale branch up, just push: don't re-run
-  the gates for that alone. Do mention it when the merged changes touch your PR's area.
+  the gates for that alone (the heavy gates run once on the final head). Do mention it when the merged changes touch your PR's area.
 - Never use a bare `git stash`; the stash stack is shared with other sessions.
 
 ## Gates
 
-- The project's gates (usually `just fmt`, `just lint`, `just test-cached` or `just test`,
-  plus any the brief adds) must be green before every push. Push only when all are green.
+- Gates come in two kinds. The **fast gates** are formatting, lint and static checks (usually
+  `just fmt`, `just lint`), and the tests narrowed to the code you changed (for example
+  `just test-cached <filter>`). They must be green before every push. The **heavy gates** are
+  the full test suite, end-to-end or scenario tests and the release build. Find the project's
+  list in its justfile, AGENTS.md or CI, plus any gates the brief adds.
+- Don't run the heavy gates before a push or a re-review. The reviewer answers within about a
+  minute, and a heavy run on a head that gets sent back is wasted. After you open the PR, or
+  push review fixes, request the re-review as the brief says.
+- When the parent messages that the reviewer has nothing left to flag, run the heavy gates once
+  on that head, update the PR body's Validation section with the gates that ran and the head,
+  and report. Until then that section says the heavy gates are pending. If one fails, fix it,
+  run the fast gates, push, and wait for one more review before running the heavy gates again.
+- Nothing merges unless every gate, fast and heavy, passed on the exact head being merged. A
+  repository's own rules win where they are stricter: if its AGENTS.md or the brief requires
+  every gate before every push, do that.
 - If the project has a shared gates lock, run every heavy gate, long test run, image build
   or kind cluster through it. For autobots:
   `flock -o ~/.cache/autobots-gates.lock nice -n 19 ionice -c3 <command>`.
@@ -54,7 +67,8 @@ task. These standing rules apply to every brief unless it explicitly overrides o
   about 40 minutes. The only exception is an issue about the Helm chart, the images or
   cluster behaviour, and then only when the brief asks for it. CI runs it nightly
   (pgrace, 2026-11-15).
-- Report gate results honestly: what ran, what passed, and anything skipped, with the reason.
+- Report gate results honestly: what ran, on which head, what passed, and anything skipped, with
+  the reason.
 
 ## The shared machine
 

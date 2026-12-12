@@ -184,29 +184,33 @@ A good `explain` reply is short, cites a specific reason, and invites the review
 ### `q` — quit walk
 
 1. Stop the loop immediately.
-2. Run Step 6 validation against any commits made so far, then push if it passes.
+2. Run Step 6 fast gates against any commits made so far, then push if it passes.
 3. Post the queued accept replies (Step 6b) if the push succeeded.
 4. Print the final report.
 5. Remaining comments are recorded as **not walked** (distinct from skipped) in the report.
 
-## Step 6: Batched validation and push (only if ≥ 1 commit was made)
+## Step 6: Batched fast gates and push (only if ≥ 1 commit was made)
 
 If the walk produced zero commits (all comments dispositioned as `e`, `s`, or unwalked), skip this step entirely — there is nothing to validate or push.
 
-Otherwise, run from the repo root, in order:
+Run only the **fast gates** here: formatting, lint and static checks, and the tests narrowed to the code you changed. Do **not** run the heavy gates (the full test suite, end-to-end or scenario tests, the release build) on this head. The reviewer answers quickly, and this head may be sent back again. The heavy gates run once, in Step 8, after the reviewer has nothing left to flag.
+
+Run from the repo root, in order:
 
 ```bash
 just fmt
 cargo clippy --all-targets -- -D warnings
-just test
+cargo test <module-or-test-name>   # only the code this session changed
 ```
+
+For the narrowed tests, use the project's own recipe when it has one (for example `just test-cached <filter>`), else `cargo test <filter>`. A repository's own rules win where they are stricter: if its AGENTS.md requires every gate before every push, run them all here.
 
 **Graceful degradation:**
 - No `Cargo.toml`: skip `cargo clippy` and note in the final report.
 - No `justfile`, or missing `fmt` / `test` recipes: skip the missing tools and note in the final report. Do not silently substitute different commands.
 - `-D warnings` on clippy treats warnings as errors. If too strict for this project, drop the `-- -D warnings` suffix and surface any warnings in the final report.
 
-**On success:** push the branch automatically — no confirmation needed.
+**On success:** push the branch automatically — no confirmation needed — and request the re-review straight away, as the project does.
 
 ```bash
 git push origin <head-ref>
@@ -239,11 +243,21 @@ End every invocation with this report, even on quit or failure:
 - PR number and URL.
 - Counts per disposition: **applied** (with commit SHAs), **explained**, **skipped** (with the user's reasons if given), **not walked**.
 - Commit SHAs created in this session.
-- Validation status, per tool: `just fmt` ✅/❌/skipped, `cargo clippy` ✅/❌/skipped, `just test` ✅/❌/skipped.
+- Validation status, per tool, with the head SHA each ran on: `just fmt` ✅/❌/skipped, `cargo clippy` ✅/❌/skipped, narrowed tests ✅/❌/skipped, and the heavy gates ✅/❌/pending (pending until Step 8).
 - **Push status**: pushed ✅ to `<head-ref>`, or **not pushed** with the reason (validation failed / push rejected / no commits made) and the `git push origin <head-ref>` command to retry.
 - Any reply-post failures, with which comment they belonged to, and any accept replies **drafted, not posted** because the push didn't happen.
 
 Keep it tight. The PR URL, the commit list, and the push status are the point.
+
+## Step 8: Heavy gates, once, when the reviewer has nothing left to flag
+
+Run this step only when the user tells you the reviewer is clean on the current head, or when you see it yourself (a review with no findings on this head). Do not run it on an intermediate head.
+
+1. Run the heavy gates once on this head: the full test suite, end-to-end or scenario tests, and the release build. Run whatever the project defines. Find it in its justfile, AGENTS.md or CI.
+2. **If all pass,** update the PR body's Validation section with the fast and heavy gates that ran and the head they ran on, and report the head SHA.
+3. **If one fails,** fix it, run the fast gates (Step 6), push, and request one more review of the fixed head. When that review is clean, run the heavy gates again on the final head.
+4. **Hard rule:** nothing merges unless every gate, fast and heavy, passed on the exact head being merged. A push after the heavy gates ran means they run again on the new head.
+5. A repository's own rules win where they are stricter. A repo that requires every gate before every push keeps that rule, and then this step only confirms the results on the final head.
 
 ## Edge cases worth remembering
 
@@ -257,8 +271,8 @@ Keep it tight. The PR URL, the commit list, and the push status are the point.
 - **Inline reply tool missing from the MCP server**: fall back to `create_issue_comment` with a quoted excerpt of the original comment so the thread linkage is at least visible. Note this in the final report.
 - **Validation fails after the walk**: per Step 6 — stop, print failure, do not auto-revert. User decides next step.
 - **Reply post fails mid-loop**: record the failure with which comment it belonged to, continue the loop. Do not abort the whole session over one transient MCP error. List failures in the final report so the user can re-post manually.
-- **User quits with `q` mid-walk**: clean stop. Still run Step 6 validation against any commits made. Still print the report. Remaining comments are reported as **not walked**, distinct from **skipped**.
-- **Project has no `justfile` or no `Cargo.toml`**: Step 6 degrades per its own rules. Do not silently substitute commands.
+- **User quits with `q` mid-walk**: clean stop. Still run the Step 6 fast gates against any commits made. Still print the report. Remaining comments are reported as **not walked**, distinct from **skipped**.
+- **Project has no `justfile` or no `Cargo.toml`**: Steps 6 and 8 degrade per their own rules. Do not silently substitute commands.
 - **`accept` is chosen but the suggested edit produces no change** (file already in the desired state): note it as "already addressed" in the report, post a reply saying so, do not create an empty commit.
 - **Two reviewers contradict each other on the same code**: present both comments in turn during the walk. The user is the arbiter — don't try to merge the two views into one suggestion.
 
@@ -271,4 +285,4 @@ A bare phrase like *"address the review on PR 42"* could plausibly match either 
 
 When the routing is ambiguous, the older sibling will usually win. Users who want this skill specifically can disambiguate by phrasing (*"the interactive one"*) or by naming it explicitly.
 
-The two skills share the same commit-message shape and validation discipline, so a PR can be handled by either skill in different rounds without inconsistency.
+The two skills share the same commit-message shape and fast-gate discipline, so a PR can be handled by either skill in different rounds without inconsistency.
